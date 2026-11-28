@@ -36,8 +36,13 @@ pub fn build_fallback_hwid_queries(hwids: &[String]) -> Vec<String> {
     }
 
     // Pass 2: Base VEN_&DEV_ / VID_&PID_ (matches official vendor generic packages)
+    // NOTE: Do NOT strip SUBSYS for HDAUDIO\ devices (e.g. Realtek UAD) because their INF files
+    // strictly bind to OEM SUBSYS IDs; cross-OEM packages cannot be applied by pnputil.
     for h in hwids {
         let u = h.trim().to_ascii_uppercase();
+        if u.starts_with("HDAUDIO\\") {
+            continue;
+        }
         for re in [&pci_base_re, &usb_base_re, &hid_base_re, &hda_base_re, &bth_base_re] {
             if let Some(cap) = re.captures(&u).and_then(|c| c.get(1)) {
                 let base = cap.as_str().to_string();

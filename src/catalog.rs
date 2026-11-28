@@ -375,9 +375,13 @@ fn fetch_catalog_entries_for_hwid(
 fn pick_strictly_newer(
     entries: &[DriverUpdateCandidate],
     current_version: &str,
+    skipped_ids: &std::collections::HashSet<String>,
 ) -> Option<DriverUpdateCandidate> {
     let mut best: Option<&DriverUpdateCandidate> = None;
     for cand in entries {
+        if skipped_ids.contains(&cand.update_id) {
+            continue;
+        }
         // Strict numeric version comparison only (deterministic, zero date-format false positives)
         if compare_versions(&cand.version, current_version) != Ordering::Greater {
             continue;
@@ -592,7 +596,9 @@ pub fn check_updates_for_drivers<F>(
                 let mut best_cand: Option<DriverUpdateCandidate> = None;
                 for q_hwid in &queries {
                     if let Some(entries) = map.get(q_hwid) {
-                        if let Some(cand) = pick_strictly_newer(entries, &cur_ver) {
+                        if let Some(cand) =
+                            pick_strictly_newer(entries, &cur_ver, &config.skipped_update_ids)
+                        {
                             let replace = match &best_cand {
                                 None => true,
                                 Some(prev) => {

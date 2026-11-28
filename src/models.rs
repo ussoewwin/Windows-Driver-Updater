@@ -209,6 +209,8 @@ pub struct AppConfig {
     pub backup_dir: PathBuf,
     pub download_dir: PathBuf,
     pub ignored_device_ids: HashSet<String>,
+    #[serde(default)]
+    pub skipped_update_ids: HashSet<String>,
 }
 
 impl Default for AppConfig {
@@ -228,6 +230,7 @@ impl Default for AppConfig {
             backup_dir: base.join("Backups"),
             download_dir: base.join("Downloads"),
             ignored_device_ids: HashSet::new(),
+            skipped_update_ids: HashSet::new(),
         }
     }
 }

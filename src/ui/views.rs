@@ -2248,7 +2248,7 @@ fn section_header(
     ui.horizontal(|ui| {
         ui.label(RichText::new(title).size(13.0).strong().color(TEXT_SECONDARY));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let arrow = if *expanded { "▾" } else { "▸" };
+            let arrow = if *expanded { "▼" } else { "▶" };
             if ui
                 .add(egui::Button::new(RichText::new(arrow).color(TEXT_SECONDARY)).frame(false))
                 .clicked()

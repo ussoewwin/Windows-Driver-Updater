@@ -123,6 +123,13 @@ where
             on_progress(0.65, format!("パッケージを展開中: {}", filename));
             if filename.to_lowercase().ends_with(".cab") {
                 extract_cab(&file_path, &extract_dir)?;
+                // Pre-validate that at least one extracted .inf actually declares a matching Hardware ID
+                if !verify_inf_matches_device(&extract_dir, &driver.hardware_ids) {
+                    return Err(
+                        "このパッケージの INF に対象デバイスの Hardware ID / SUBSYS が含まれていないためスキップしました（別OEM向けパッケージ）"
+                            .to_string(),
+                    );
+                }
                 on_progress(0.80, format!("ドライバーをインストール中 (pnputil): {}", driver.device_name));
                 install_inf_directory(&extract_dir)?;
             } else {
@@ -195,6 +202,57 @@ pub fn extract_cab(cab_path: &Path, dest_dir: &Path) -> Result<(), String> {
         return Err(format!("CAB展開失敗: {stderr} {stdout}"));
     }
     Ok(())
+}
+
+/// Verify that at least one extracted .inf file references one of the device's Hardware IDs.
+/// Handles both UTF-8/ASCII and UTF-16LE Windows INF encodings.
+fn verify_inf_matches_device(dir: &Path, hardware_ids: &[String]) -> bool {
+    if hardware_ids.is_empty() {
+        return true;
+    }
+    let hwids_upper: Vec<String> = hardware_ids
+        .iter()
+        .map(|h| h.trim().to_ascii_uppercase())
+        .filter(|h| !h.is_empty())
+        .collect();
+
+    let mut stack = vec![dir.to_path_buf()];
+    let mut saw_inf = false;
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&cur) else {
+            continue;
+        };
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if p
+                .extension()
+                .map(|e| e.eq_ignore_ascii_case("inf"))
+                .unwrap_or(false)
+            {
+                saw_inf = true;
+                if let Ok(bytes) = fs::read(&p) {
+                    let content = decode_inf_text(&bytes).to_ascii_uppercase();
+                    if hwids_upper.iter().any(|h| content.contains(h)) {
+                        return true;
+                    }
+                }
+            }
+        }
+    }
+    !saw_inf
+}
+
+fn decode_inf_text(bytes: &[u8]) -> String {
+    if bytes.starts_with(&[0xFF, 0xFE]) && bytes.len() >= 2 {
+        let units: Vec<u16> = bytes[2..]
+            .chunks_exact(2)
+            .map(|c| u16::from_le_bytes([c[0], c[1]]))
+            .collect();
+        return String::from_utf16_lossy(&units);
+    }
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 pub fn install_inf_directory(dir: &Path) -> Result<String, String> {

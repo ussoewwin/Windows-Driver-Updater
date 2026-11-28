@@ -523,6 +523,12 @@ impl DriverUpdaterApp {
                                 drv.status = DriverStatus::Updated;
                             }
                             Err(e) => {
+                                if e.contains("SUBSYS") || e.contains("INF") {
+                                    if let Some(u) = &drv.update {
+                                        self.config.skipped_update_ids.insert(u.update_id.clone());
+                                        let _ = utils::save_config(&self.config);
+                                    }
+                                }
                                 drv.status = DriverStatus::Failed(e.clone());
                             }
                         }
