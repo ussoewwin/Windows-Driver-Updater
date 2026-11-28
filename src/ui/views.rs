@@ -662,6 +662,21 @@ fn kpi_card(ui: &mut Ui, width: f32, title: &str, value: String, accent: Color32
         });
 }
 
+#[derive(Clone)]
+enum DriverRowAction {
+    Install(String),
+    ToggleIgnore(String),
+    ShowDetail(DriverInfo),
+    OpenNetworkFix,
+    OpenAudioFix,
+    OpenDisplayFix,
+    RestartDevice(String),
+    Rollback(DriverInfo),
+    Uninstall(DriverInfo),
+    BackupSingle(DriverInfo),
+    ExportList,
+}
+
 /// Scan Results / Update Screen
 pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     let lang = app.lang();
@@ -809,9 +824,7 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     }
 
     let query = app.search_query.to_lowercase();
-    let mut install_driver_req: Option<String> = None;
-    let mut ignore_driver_req: Option<String> = None;
-    let mut detail_driver_req: Option<DriverInfo> = None;
+    let mut row_action: Option<DriverRowAction> = None;
     let mut install_runtime_req: Option<(String, String, String)> = None;
 
     let list_card_w = (panel_w - 66.0).max(400.0);
@@ -852,9 +865,7 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                     list_card_w,
                                     drv,
                                     app.is_busy,
-                                    &mut install_driver_req,
-                                    &mut ignore_driver_req,
-                                    &mut detail_driver_req,
+                                    &mut row_action,
                                 );
                                 ui.add_space(6.0);
                             }
@@ -924,9 +935,7 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 list_card_w,
                                 drv,
                                 app.is_busy,
-                                &mut install_driver_req,
-                                &mut ignore_driver_req,
-                                &mut detail_driver_req,
+                                &mut row_action,
                             );
                             ui.add_space(6.0);
                         }
@@ -935,14 +944,96 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                 });
         });
 
-    if let Some(id) = install_driver_req {
-        app.start_install_single_driver(id);
-    }
-    if let Some(id) = ignore_driver_req {
-        app.toggle_ignore_driver(&id);
-    }
-    if let Some(drv) = detail_driver_req {
-        app.selected_driver_detail = Some(drv);
+    if let Some(act) = row_action {
+        match act {
+            DriverRowAction::Install(id) => app.start_install_single_driver(id),
+            DriverRowAction::ToggleIgnore(id) => app.toggle_ignore_driver(&id),
+            DriverRowAction::ShowDetail(drv) => app.selected_driver_detail = Some(drv),
+            DriverRowAction::OpenNetworkFix => {
+                app.tab = SidebarTab::Tools;
+                app.tool_view = ToolSubView::FixNetwork;
+            }
+            DriverRowAction::OpenAudioFix => {
+                app.tab = SidebarTab::Tools;
+                app.tool_view = ToolSubView::FixAudio;
+            }
+            DriverRowAction::OpenDisplayFix => {
+                app.tab = SidebarTab::Tools;
+                app.tool_view = ToolSubView::FixResolution;
+                app.is_busy = true;
+                app.refresh_display_modes();
+            }
+            DriverRowAction::RestartDevice(dev_id) => {
+                let tx = app.tx.clone();
+                app.is_busy = true;
+                thread::spawn(move || {
+                    let res = tools::repair_single_error_device(&dev_id);
+                    let _ = tx.send(WorkerEvent::Toast {
+                        message: res.clone().unwrap_or_else(|e| e),
+                        is_error: res.is_err(),
+                    });
+                });
+            }
+            DriverRowAction::Rollback(drv) => {
+                let tx = app.tx.clone();
+                let dir = app.config.backup_dir.clone();
+                app.is_busy = true;
+                thread::spawn(move || {
+                    let res = backup::rollback_device_driver(&drv.device_id, &drv.device_name, &dir);
+                    let _ = tx.send(WorkerEvent::Toast {
+                        message: res.clone().unwrap_or_else(|e| e),
+                        is_error: res.is_err(),
+                    });
+                });
+            }
+            DriverRowAction::Uninstall(drv) => {
+                let tx = app.tx.clone();
+                let dir = app.config.backup_dir.clone();
+                app.is_busy = true;
+                thread::spawn(move || {
+                    let res = backup::uninstall_device_driver(
+                        &drv.device_id,
+                        &drv.inf_name,
+                        &drv.device_name,
+                        &dir,
+                    );
+                    let _ = tx.send(WorkerEvent::Toast {
+                        message: res.clone().unwrap_or_else(|e| e),
+                        is_error: res.is_err(),
+                    });
+                });
+            }
+            DriverRowAction::BackupSingle(drv) => {
+                let tx = app.tx.clone();
+                let dir = app.config.backup_dir.clone();
+                app.is_busy = true;
+                thread::spawn(move || {
+                    let res = backup::backup_single_driver(&drv.inf_name, &drv.device_name, &dir);
+                    let _ = tx.send(WorkerEvent::Toast {
+                        message: res.clone().unwrap_or_else(|e| e),
+                        is_error: res.is_err(),
+                    });
+                    let backups = backup::list_driver_backups(&dir);
+                    let restore_points = backup::list_system_restore_points();
+                    let _ = tx.send(WorkerEvent::BackupsLoaded {
+                        backups,
+                        restore_points,
+                    });
+                });
+            }
+            DriverRowAction::ExportList => {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("driver_list.txt")
+                    .add_filter("Text / CSV / JSON", &["txt", "csv", "json"])
+                    .save_file()
+                {
+                    match backup::export_driver_list(&app.drivers, &path) {
+                        Ok(msg) => app.toast_message = Some((msg, false)),
+                        Err(e) => app.toast_message = Some((e, true)),
+                    }
+                }
+            }
+        }
     }
     if let Some((rid, wid, name)) = install_runtime_req {
         app.start_install_runtime(rid, wid, name);
@@ -2266,9 +2357,7 @@ fn render_driver_row(
     card_w: f32,
     drv: &DriverInfo,
     is_busy: bool,
-    install_req: &mut Option<String>,
-    ignore_req: &mut Option<String>,
-    detail_req: &mut Option<DriverInfo>,
+    row_action: &mut Option<DriverRowAction>,
 ) {
     let inner_w = (card_w - 28.0).max(320.0);
     egui::Frame::new()
@@ -2330,17 +2419,60 @@ fn render_driver_row(
 
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.menu_button(RichText::new("•••").color(TEXT_SECONDARY), |ui| {
+                        ui.set_min_width(168.0);
                         if ui.button(t(lang, "MenuDetails")).clicked() {
-                            *detail_req = Some(drv.clone());
+                            *row_action = Some(DriverRowAction::ShowDetail(drv.clone()));
                             ui.close_menu();
                         }
+
+                        // Context-aware quick repair action by device class
+                        let cls = drv.device_class.to_ascii_lowercase();
+                        if cls.contains("net") || cls.contains("wifi") || cls.contains("bluetooth") {
+                            if ui.button(t(lang, "MenuFixNetwork")).clicked() {
+                                *row_action = Some(DriverRowAction::OpenNetworkFix);
+                                ui.close_menu();
+                            }
+                        } else if cls.contains("media") || cls.contains("audio") || cls.contains("sound") {
+                            if ui.button(t(lang, "MenuFixAudio")).clicked() {
+                                *row_action = Some(DriverRowAction::OpenAudioFix);
+                                ui.close_menu();
+                            }
+                        } else if cls.contains("display") || cls.contains("monitor") {
+                            if ui.button(t(lang, "MenuFixDisplay")).clicked() {
+                                *row_action = Some(DriverRowAction::OpenDisplayFix);
+                                ui.close_menu();
+                            }
+                        } else if ui.button(t(lang, "MenuRestartDev")).clicked() {
+                            *row_action = Some(DriverRowAction::RestartDevice(drv.device_id.clone()));
+                            ui.close_menu();
+                        }
+
+                        if ui.button(t(lang, "MenuRollback")).clicked() {
+                            *row_action = Some(DriverRowAction::Rollback(drv.clone()));
+                            ui.close_menu();
+                        }
+                        if ui.button(t(lang, "MenuUninstall")).clicked() {
+                            *row_action = Some(DriverRowAction::Uninstall(drv.clone()));
+                            ui.close_menu();
+                        }
+                        if ui.button(t(lang, "MenuBackupOne")).clicked() {
+                            *row_action = Some(DriverRowAction::BackupSingle(drv.clone()));
+                            ui.close_menu();
+                        }
+
+                        ui.separator();
+
                         let ign_lbl = if drv.status == DriverStatus::Ignored {
                             t(lang, "MenuUnignore")
                         } else {
                             t(lang, "MenuIgnore")
                         };
                         if ui.button(ign_lbl).clicked() {
-                            *ignore_req = Some(drv.device_id.clone());
+                            *row_action = Some(DriverRowAction::ToggleIgnore(drv.device_id.clone()));
+                            ui.close_menu();
+                        }
+                        if ui.button(t(lang, "MenuExportList")).clicked() {
+                            *row_action = Some(DriverRowAction::ExportList);
                             ui.close_menu();
                         }
                     });
@@ -2363,7 +2495,7 @@ fn render_driver_row(
                                 )
                                 .clicked()
                             {
-                                *install_req = Some(drv.device_id.clone());
+                                *row_action = Some(DriverRowAction::Install(drv.device_id.clone()));
                             }
                             if drv.update.as_ref().map(|u| u.whql_signed).unwrap_or(false) {
                                 ui.label(RichText::new("🛡").size(14.0).color(ACCENT_EMERALD))
@@ -2379,7 +2511,7 @@ fn render_driver_row(
                         }
                         DriverStatus::Failed(err) => {
                             if ui.small_button(t(lang, "BtnRetry")).clicked() {
-                                *install_req = Some(drv.device_id.clone());
+                                *row_action = Some(DriverRowAction::Install(drv.device_id.clone()));
                             }
                             ui.label(
                                 RichText::new(t(lang, "StatusFailed"))

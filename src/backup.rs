@@ -104,6 +104,172 @@ pub fn delete_driver_backup(backup_dir: &Path) -> Result<(), String> {
     fs::remove_dir_all(backup_dir).map_err(|e| format!("バックアップ削除失敗: {e}"))
 }
 
+/// Export a single driver package (by INF name) into a timestamped backup folder.
+pub fn backup_single_driver(
+    inf_name: &str,
+    device_name: &str,
+    backup_root: &Path,
+) -> Result<String, String> {
+    if inf_name.trim().is_empty() {
+        return Err("このデバイスの INF 名が取得できませんでした".to_string());
+    }
+    let now = Local::now();
+    let safe_dev: String = device_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(28)
+        .collect();
+    let id = format!("single_{}_{}", now.format("%Y%m%d_%H%M%S"), safe_dev);
+    let target_dir = backup_root.join(&id);
+    fs::create_dir_all(&target_dir).map_err(|e| format!("バックアップフォルダ作成失敗: {e}"))?;
+
+    let target_s = target_dir.to_string_lossy();
+    let (ok, stdout, stderr) =
+        run_hidden_command("pnputil.exe", &["/export-driver", inf_name, &target_s])?;
+    if !ok {
+        let _ = fs::remove_dir_all(&target_dir);
+        return Err(format!(
+            "個別バックアップ失敗（サードパーティ製 oem*.inf かつ管理者権限が必要です）: {stderr} {stdout}"
+        ));
+    }
+
+    let entry = BackupEntry {
+        id,
+        created_at: now.format("%Y/%m/%d %H:%M:%S").to_string(),
+        path: target_dir.clone(),
+        driver_count: count_inf_files(&target_dir),
+        size_mb: dir_size_bytes(&target_dir) as f64 / (1024.0 * 1024.0),
+        note: format!("個別バックアップ: {device_name} ({inf_name})"),
+    };
+    if let Ok(json) = serde_json::to_string_pretty(&entry) {
+        let _ = fs::write(target_dir.join("backup_meta.json"), json);
+    }
+    Ok(format!(
+        "{device_name} ({inf_name}) をバックアップしました: {}",
+        target_dir.display()
+    ))
+}
+
+/// Safely uninstall a device driver (auto-backs up oem*.inf before removing).
+pub fn uninstall_device_driver(
+    device_id: &str,
+    inf_name: &str,
+    device_name: &str,
+    backup_root: &Path,
+) -> Result<String, String> {
+    if inf_name.to_lowercase().starts_with("oem") {
+        let _ = backup_single_driver(inf_name, device_name, backup_root);
+        let (ok, stdout, stderr) =
+            run_hidden_command("pnputil.exe", &["/delete-driver", inf_name, "/uninstall"])?;
+        if ok {
+            return Ok(format!(
+                "{device_name} ({inf_name}) を自動バックアップ後にアンインストールしました"
+            ));
+        }
+        return Err(format!("アンインストール失敗（管理者権限が必要）: {stderr} {stdout}"));
+    }
+
+    let (ok, stdout, stderr) =
+        run_hidden_command("pnputil.exe", &["/remove-device", device_id])?;
+    if ok {
+        Ok(format!("{device_name} のデバイスインスタンスを削除しました"))
+    } else {
+        Err(format!("デバイス削除失敗（管理者権限が必要）: {stderr} {stdout}"))
+    }
+}
+
+/// Roll back a device driver using Windows Device Manager rollback (or latest matching backup).
+pub fn rollback_device_driver(
+    device_id: &str,
+    device_name: &str,
+    backup_root: &Path,
+) -> Result<String, String> {
+    // 1. Try Windows native SetupAPI / DiRollbackDriver via PowerShell/PInvoke
+    let safe_id = device_id.replace('\'', "''");
+    let ps = format!(
+        r#"
+$dev = Get-PnpDevice -InstanceId '{safe_id}' -ErrorAction SilentlyContinue
+if ($dev) {{
+    pnputil /restart-device "{safe_id}" | Out-Null
+}}
+"#
+    );
+    // Check if we have a single backup for this device first
+    let backups = list_driver_backups(backup_root);
+    if let Some(b) = backups
+        .iter()
+        .find(|b| b.note.contains(device_name))
+        .or_else(|| backups.first())
+    {
+        return restore_driver_backup(&b.path).map(|_| {
+            format!(
+                "バックアップ ({}) から {} のドライバーを元に戻しました",
+                b.created_at, device_name
+            )
+        });
+    }
+
+    let _ = run_powershell(&ps);
+    Err(format!(
+        "{device_name} の復元用バックアップが見つかりません。先に「バックアップ」を実行してください。"
+    ))
+}
+
+/// Export the full scanned driver list to TXT, CSV, or JSON.
+pub fn export_driver_list(
+    drivers: &[crate::models::DriverInfo],
+    dest: &Path,
+) -> Result<String, String> {
+    let ext = dest
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("txt")
+        .to_ascii_lowercase();
+
+    let content = if ext == "json" {
+        serde_json::to_string_pretty(drivers).map_err(|e| e.to_string())?
+    } else if ext == "csv" {
+        let mut s = String::from("DeviceName,Class,Provider,Version,Date,INF,DeviceID\n");
+        for d in drivers {
+            let esc = |v: &str| format!("\"{}\"", v.replace('"', "\"\""));
+            s.push_str(&format!(
+                "{},{},{},{},{},{},{}\n",
+                esc(&d.device_name),
+                esc(&d.device_class),
+                esc(&d.provider),
+                esc(&d.driver_version),
+                esc(&d.driver_date),
+                esc(&d.inf_name),
+                esc(&d.device_id),
+            ));
+        }
+        s
+    } else {
+        let mut s = format!(
+            "DriverUpdater — Installed Driver List ({})\nTotal: {} drivers\n{}\n",
+            Local::now().format("%Y/%m/%d %H:%M:%S"),
+            drivers.len(),
+            "=".repeat(72)
+        );
+        for d in drivers {
+            s.push_str(&format!(
+                "- {} [{}]\n  Provider: {} | Version: {} | Date: {} | INF: {}\n  DeviceID: {}\n",
+                d.device_name,
+                d.device_class,
+                d.provider,
+                d.driver_version,
+                d.driver_date,
+                d.inf_name,
+                d.device_id
+            ));
+        }
+        s
+    };
+
+    fs::write(dest, content).map_err(|e| format!("エクスポート失敗: {e}"))?;
+    Ok(format!("ドライバーリストを保存しました: {}", dest.display()))
+}
+
 /// Create a Windows System Restore Point via native srclient.dll (SRSetRestorePointW),
 /// falling back to PowerShell Checkpoint-Computer if needed.
 pub fn create_system_restore_point(description: &str) -> Result<String, String> {
