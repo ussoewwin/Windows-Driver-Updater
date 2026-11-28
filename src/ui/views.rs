@@ -10,7 +10,6 @@ use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Layout, Pos2, Rect, RichText, Sense, Shape,
     Stroke, StrokeKind, Ui, Vec2,
 };
-use std::f32::consts::TAU;
 use std::thread;
 
 /// Original Wide Navigation Sidebar (Deep Slate + Electric Cyan).
@@ -26,22 +25,20 @@ pub fn render_sidebar(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
                 .inner_margin(egui::Margin::symmetric(14, 16)),
         )
         .show(ctx, |ui| {
-            // App Brand Header (Original cyan hexagon emblem + title)
+            // App Brand Header (Circular brand logo + title)
             ui.horizontal(|ui| {
-                let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
-                draw_hexagon(
-                    ui.painter(),
-                    logo_rect.center(),
-                    12.0,
-                    ACCENT_PRIMARY.linear_multiply(0.22),
-                    Stroke::new(1.8_f32, ACCENT_PRIMARY),
+                let (logo_rect, _) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::hover());
+                let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                ui.painter().image(
+                    app.logo_texture.id(),
+                    logo_rect.shrink(1.5),
+                    uv,
+                    Color32::WHITE,
                 );
-                ui.painter().text(
+                ui.painter().circle_stroke(
                     logo_rect.center(),
-                    Align2::CENTER_CENTER,
-                    "▲",
-                    FontId::proportional(10.0),
-                    ACCENT_EMERALD,
+                    16.5,
+                    Stroke::new(1.5_f32, ACCENT_PRIMARY),
                 );
                 ui.add_space(4.0);
                 ui.vertical(|ui| {
@@ -481,70 +478,75 @@ pub fn render_scan_home(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                     .show(ui, |ui| {
                         ui.set_width(avail_w - 64.0);
                         ui.vertical_centered(|ui| {
-                            // Animated Cyan Hexagon Shield Emblem
-                            let (hex_rect, _) =
-                                ui.allocate_exact_size(Vec2::splat(136.0), Sense::hover());
-                            let c = hex_rect.center();
+                            // Clickable Circular Brand Logo Scan Emblem
+                            let (orb_rect, orb_resp) =
+                                ui.allocate_exact_size(Vec2::splat(168.0), Sense::click());
+                            if orb_resp.hovered() {
+                                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            let c = orb_rect.center();
                             let p = ui.painter();
                             let time = ui.input(|i| i.time) as f32;
 
-                            // Outer ambient hexagon
-                            draw_hexagon(
-                                p,
-                                c,
-                                62.0,
-                                ACCENT_PRIMARY.linear_multiply(0.08),
-                                Stroke::new(1.5_f32, ACCENT_PRIMARY.linear_multiply(0.35)),
-                            );
-                            // Inner crisp hexagon
-                            draw_hexagon(
-                                p,
-                                c,
-                                46.0,
-                                BG_MAIN,
-                                Stroke::new(2.5_f32, if app.is_busy { ACCENT_EMERALD } else { ACCENT_PRIMARY }),
-                            );
+                            // Outer soft glow ring
+                            let ring_accent = if app.is_busy {
+                                ACCENT_EMERALD
+                            } else if app.outdated_count() > 0 {
+                                ACCENT_AMBER
+                            } else if orb_resp.hovered() {
+                                Color32::from_rgb(56, 189, 248)
+                            } else {
+                                ACCENT_PRIMARY
+                            };
+                            p.circle_filled(c, 80.0, ring_accent.linear_multiply(0.10));
+                            p.circle_stroke(c, 78.0, Stroke::new(1.5_f32, ring_accent.linear_multiply(0.35)));
+
+                            // Crisp circular logo.png inside the scan orb
+                            let img_rect = Rect::from_center_size(c, Vec2::splat(134.0));
+                            let uv = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+                            p.image(app.logo_texture.id(), img_rect, uv, Color32::WHITE);
+
+                            // Primary border ring around logo
+                            p.circle_stroke(c, 69.0, Stroke::new(3.0_f32, ring_accent));
 
                             if app.is_busy {
-                                // Smooth rotating cyan progress arc inside hexagon
+                                // Smooth rotating progress arc around the circular logo
                                 let start = time * 3.0;
                                 draw_arc(
                                     p,
                                     c,
-                                    32.0,
+                                    74.0,
                                     start,
-                                    start + 2.2,
-                                    Stroke::new(3.0_f32, ACCENT_EMERALD),
+                                    start + 2.4,
+                                    Stroke::new(3.5_f32, ACCENT_EMERALD),
+                                );
+                                // Progress pill badge overlaid neatly at bottom of orb
+                                let pct_rect = Rect::from_center_size(
+                                    Pos2::new(c.x, c.y + 62.0),
+                                    Vec2::new(62.0, 24.0),
+                                );
+                                p.rect_filled(pct_rect, CornerRadius::same(12), BG_SIDEBAR);
+                                p.rect_stroke(
+                                    pct_rect,
+                                    CornerRadius::same(12),
+                                    Stroke::new(1.2_f32, ACCENT_EMERALD),
+                                    StrokeKind::Inside,
                                 );
                                 p.text(
-                                    c,
+                                    pct_rect.center(),
                                     Align2::CENTER_CENTER,
                                     format!("{:.0}%", app.progress * 100.0),
-                                    FontId::proportional(18.0),
+                                    FontId::proportional(12.5),
                                     Color32::WHITE,
                                 );
-                            } else {
-                                let icon_glyph = if app.outdated_count() > 0 {
-                                    "!"
-                                } else if app.has_scanned_once {
-                                    "✓"
+                            }
+
+                            if orb_resp.clicked() {
+                                if app.is_busy {
+                                    app.stop_current_task();
                                 } else {
-                                    "▲"
-                                };
-                                let icon_col = if app.outdated_count() > 0 {
-                                    ACCENT_AMBER
-                                } else if app.has_scanned_once {
-                                    ACCENT_EMERALD
-                                } else {
-                                    ACCENT_PRIMARY
-                                };
-                                p.text(
-                                    c,
-                                    Align2::CENTER_CENTER,
-                                    icon_glyph,
-                                    FontId::proportional(28.0),
-                                    icon_col,
-                                );
+                                    app.start_full_scan();
+                                }
                             }
 
                             ui.add_space(16.0);
@@ -658,16 +660,6 @@ fn kpi_card(ui: &mut Ui, width: f32, title: &str, value: String, accent: Color32
             ui.add_space(4.0);
             ui.label(RichText::new(value).size(22.0).strong().color(accent));
         });
-}
-
-fn draw_hexagon(painter: &egui::Painter, center: Pos2, radius: f32, fill: Color32, stroke: Stroke) {
-    let pts: Vec<Pos2> = (0..6)
-        .map(|i| {
-            let angle = (i as f32) * (TAU / 6.0) - TAU / 4.0;
-            center + Vec2::angled(angle) * radius
-        })
-        .collect();
-    painter.add(Shape::convex_polygon(pts, fill, stroke));
 }
 
 /// Scan Results / Update Screen

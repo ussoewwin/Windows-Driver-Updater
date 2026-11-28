@@ -126,11 +126,18 @@ pub struct DriverUpdaterApp {
     pub selected_driver_detail: Option<DriverInfo>,
     pub toast_message: Option<(String, bool)>,
     pub has_scanned_once: bool,
+    pub logo_texture: egui::TextureHandle,
 }
 
 impl DriverUpdaterApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::apply_theme_and_fonts(&cc.egui_ctx);
+
+        const LOGO_RGBA: &[u8] = include_bytes!("../../assets/logo_circle_256.rgba");
+        let logo_img = egui::ColorImage::from_rgba_unmultiplied([256, 256], LOGO_RGBA);
+        let logo_texture =
+            cc.egui_ctx
+                .load_texture("brand_logo", logo_img, egui::TextureOptions::LINEAR);
 
         let (tx, rx) = mpsc::channel();
         let config = utils::load_config();
@@ -169,6 +176,7 @@ impl DriverUpdaterApp {
             selected_driver_detail: None,
             toast_message: None,
             has_scanned_once: false,
+            logo_texture,
         };
 
         // Background initial loads (System info + Ghost device count for Tools tile + Backups)
