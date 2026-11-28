@@ -64,7 +64,7 @@ pub fn render_sidebar(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
             if sidebar_pill_item(
                 ui,
                 app.tab == SidebarTab::Scan,
-                "⬡",
+                "▲",
                 scan_label,
                 if outdated > 0 { Some(outdated) } else { None },
             ) {
@@ -138,41 +138,43 @@ pub fn render_sidebar(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
                 }
 
                 ui.add_space(10.0);
-                // Compact local hardware card inside sidebar
+                // Compact local hardware card inside sidebar (top-down order: CPU -> GPU -> RAM)
                 egui::Frame::new()
                     .fill(BG_CARD)
                     .corner_radius(CornerRadius::same(8))
                     .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
                     .inner_margin(10.0)
                     .show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(&app.sys_summary.cpu_name)
-                                    .size(10.5)
-                                    .color(TEXT_PRIMARY),
-                            )
-                            .truncate(),
-                        );
-                        ui.add(
-                            egui::Label::new(
-                                RichText::new(format!(
-                                    "RAM {:.1} / {:.1} GB",
-                                    app.sys_summary.used_ram_gb, app.sys_summary.total_ram_gb
-                                ))
-                                .size(10.0)
-                                .color(TEXT_SECONDARY),
-                            )
-                            .truncate(),
-                        );
-                        if let Some(gpu) = app.sys_summary.gpus.first() {
+                        ui.with_layout(Layout::top_down(Align::LEFT), |ui| {
+                            ui.set_width(ui.available_width());
                             ui.add(
                                 egui::Label::new(
-                                    RichText::new(gpu).size(10.0).color(TEXT_SECONDARY),
+                                    RichText::new(&app.sys_summary.cpu_name)
+                                        .size(10.5)
+                                        .color(TEXT_PRIMARY),
                                 )
                                 .truncate(),
                             );
-                        }
+                            if let Some(gpu) = app.sys_summary.gpus.first() {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(gpu).size(10.0).color(TEXT_SECONDARY),
+                                    )
+                                    .truncate(),
+                                );
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(format!(
+                                        "RAM {:.1} / {:.1} GB",
+                                        app.sys_summary.used_ram_gb, app.sys_summary.total_ram_gb
+                                    ))
+                                    .size(10.0)
+                                    .color(TEXT_SECONDARY),
+                                )
+                                .truncate(),
+                            );
+                        });
                     });
             });
         });
@@ -820,12 +822,15 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
     let mut detail_driver_req: Option<DriverInfo> = None;
     let mut install_runtime_req: Option<(String, String, String)> = None;
 
+    let list_card_w = (panel_w - 66.0).max(400.0);
+
     egui::ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             egui::Frame::new()
                 .inner_margin(egui::Margin::symmetric(24, 6))
                 .show(ui, |ui| {
+                    ui.set_width(list_card_w);
                     let outdated: Vec<DriverInfo> = app
                         .drivers
                         .iter()
@@ -852,6 +857,7 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 render_driver_row(
                                     ui,
                                     lang,
+                                    list_card_w,
                                     drv,
                                     app.is_busy,
                                     &mut install_driver_req,
@@ -887,6 +893,7 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 render_runtime_row(
                                     ui,
                                     lang,
+                                    list_card_w,
                                     rt,
                                     app.is_busy,
                                     &mut install_runtime_req,
@@ -922,6 +929,7 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                             render_driver_row(
                                 ui,
                                 lang,
+                                list_card_w,
                                 drv,
                                 app.is_busy,
                                 &mut install_driver_req,
@@ -2263,27 +2271,27 @@ fn section_header(
 fn render_driver_row(
     ui: &mut Ui,
     lang: crate::i18n::Lang,
+    card_w: f32,
     drv: &DriverInfo,
     is_busy: bool,
     install_req: &mut Option<String>,
     ignore_req: &mut Option<String>,
     detail_req: &mut Option<DriverInfo>,
 ) {
-    let row_w = ui.available_width();
+    let inner_w = (card_w - 28.0).max(320.0);
     egui::Frame::new()
         .fill(BG_CARD)
         .corner_radius(CornerRadius::same(8))
         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
-            let inner_w = (row_w - 28.0).max(320.0);
             ui.set_width(inner_w);
             ui.horizontal(|ui| {
                 ui.set_width(inner_w);
                 ui.label(RichText::new(drv.category_icon()).size(20.0));
                 ui.add_space(6.0);
 
-                let right_reserve = 270.0_f32;
+                let right_reserve = 310.0_f32;
                 let left_w = (inner_w - 36.0 - right_reserve).max(160.0);
                 ui.allocate_ui_with_layout(
                     Vec2::new(left_w, 38.0),
@@ -2421,25 +2429,25 @@ fn render_driver_row(
 fn render_runtime_row(
     ui: &mut Ui,
     lang: crate::i18n::Lang,
+    card_w: f32,
     rt: &crate::models::GameRuntime,
     is_busy: bool,
     install_req: &mut Option<(String, String, String)>,
 ) {
-    let row_w = ui.available_width();
+    let inner_w = (card_w - 28.0).max(320.0);
     egui::Frame::new()
         .fill(BG_CARD)
         .corner_radius(CornerRadius::same(8))
         .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
-            let inner_w = (row_w - 28.0).max(320.0);
             ui.set_width(inner_w);
             ui.horizontal(|ui| {
                 ui.set_width(inner_w);
                 ui.label(RichText::new("🎮").size(20.0));
                 ui.add_space(6.0);
 
-                let right_reserve = 270.0_f32;
+                let right_reserve = 300.0_f32;
                 let left_w = (inner_w - 36.0 - right_reserve).max(160.0);
                 ui.allocate_ui_with_layout(
                     Vec2::new(left_w, 38.0),
