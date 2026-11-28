@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/icon.png" alt="Windows Driver Updater" width="128" height="128" />
+  <img src="logo.png" alt="Windows Driver Updater" width="200" height="200" />
 </p>
 
 <h1 align="center">Windows Driver Updater</h1>
