@@ -1,0 +1,278 @@
+use crate::catalog::{build_http_client, resolve_catalog_download_urls};
+use crate::models::{AppConfig, DriverInfo, UpdateSource};
+use crate::utils::{run_hidden_command, run_powershell};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
+/// Download and install a driver update candidate safely.
+pub fn install_driver_update<F>(
+    driver: &DriverInfo,
+    config: &AppConfig,
+    cancel: &Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<String, String>
+where
+    F: FnMut(f32, String),
+{
+    let candidate = driver
+        .update
+        .as_ref()
+        .ok_or_else(|| "更新候補が存在しません".to_string())?;
+
+    if cancel.load(Ordering::Relaxed) {
+        return Err("ユーザーによりキャンセルされました".to_string());
+    }
+
+    match &candidate.source {
+        UpdateSource::WindowsUpdate => {
+            on_progress(0.2, format!("Windows Update 経由で {} を適用中...", driver.device_name));
+            install_via_wua(&candidate.update_id)?;
+            on_progress(1.0, format!("{} の更新が完了しました", driver.device_name));
+            Ok("Windows Update 経由でインストール完了".to_string())
+        }
+        UpdateSource::VendorOfficial(vendor) => {
+            let url = candidate
+                .download_urls
+                .first()
+                .ok_or_else(|| format!("{vendor} 公式ダウンロードURLがありません"))?;
+            let safe_id: String = candidate
+                .update_id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .take(40)
+                .collect();
+            let work_dir = config.download_dir.join(&safe_id);
+            fs::create_dir_all(&work_dir).map_err(|e| format!("作業フォルダ作成失敗: {e}"))?;
+            let filename = url
+                .rsplit('/')
+                .next()
+                .unwrap_or("driver_setup.exe")
+                .split('?')
+                .next()
+                .unwrap_or("driver_setup.exe");
+            let file_path = work_dir.join(filename);
+
+            download_file_with_progress(url, &file_path, cancel, |p| {
+                on_progress(
+                    0.10 + p * 0.65,
+                    format!("{vendor} 公式ドライバーをダウンロード中: {} ({:.0}%)", driver.device_name, p * 100.0),
+                );
+            })?;
+
+            if cancel.load(Ordering::Relaxed) {
+                return Err("ユーザーによりキャンセルされました".to_string());
+            }
+
+            on_progress(0.80, format!("{vendor} 公式インストーラをサイレント実行中..."));
+            let args: &[&str] = if vendor.eq_ignore_ascii_case("NVIDIA") {
+                &["-s", "-noreboot", "-noeula"]
+            } else {
+                &["/S", "/silent", "/quiet", "/norestart"]
+            };
+            let (ok, _, err) = run_hidden_command(file_path.to_str().unwrap_or_default(), args)?;
+            if !ok {
+                return Err(format!("{vendor} 公式インストーラ実行エラー: {err}"));
+            }
+
+            on_progress(1.0, format!("{} の更新が完了しました", driver.device_name));
+            Ok(format!("{vendor} 公式パッケージからインストール完了"))
+        }
+        UpdateSource::MicrosoftCatalog => {
+            on_progress(0.1, format!("ダウンロードURLを取得中: {}", candidate.title));
+            let urls = if candidate.download_urls.is_empty() {
+                resolve_catalog_download_urls(&candidate.update_id)?
+            } else {
+                candidate.download_urls.clone()
+            };
+
+            let url = urls
+                .first()
+                .ok_or_else(|| "有効なダウンロードURLが見つかりません".to_string())?;
+
+            let safe_id: String = candidate
+                .update_id
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+                .collect();
+            let work_dir = config.download_dir.join(&safe_id);
+            fs::create_dir_all(&work_dir).map_err(|e| format!("作業フォルダ作成失敗: {e}"))?;
+
+            let filename = url
+                .rsplit('/')
+                .next()
+                .unwrap_or("driver.cab")
+                .split('?')
+                .next()
+                .unwrap_or("driver.cab");
+            let file_path = work_dir.join(filename);
+
+            download_file_with_progress(url, &file_path, cancel, |p| {
+                on_progress(0.15 + p * 0.45, format!("ダウンロード中: {} ({:.0}%)", driver.device_name, p * 100.0));
+            })?;
+
+            if cancel.load(Ordering::Relaxed) {
+                return Err("ユーザーによりキャンセルされました".to_string());
+            }
+
+            let extract_dir = work_dir.join("extracted");
+            fs::create_dir_all(&extract_dir).map_err(|e| format!("展開フォルダ作成失敗: {e}"))?;
+
+            on_progress(0.65, format!("パッケージを展開中: {}", filename));
+            if filename.to_lowercase().ends_with(".cab") {
+                extract_cab(&file_path, &extract_dir)?;
+                on_progress(0.80, format!("ドライバーをインストール中 (pnputil): {}", driver.device_name));
+                install_inf_directory(&extract_dir)?;
+            } else {
+                // Silent installer fallback for .exe/.msi
+                on_progress(0.80, format!("インストーラを実行中: {}", filename));
+                let (ok, _, err) = run_hidden_command(
+                    file_path.to_str().unwrap_or_default(),
+                    &["/S", "/silent", "/quiet", "/norestart"],
+                )?;
+                if !ok {
+                    return Err(format!("インストーラ実行エラー: {err}"));
+                }
+            }
+
+            on_progress(1.0, format!("{} の更新が完了しました", driver.device_name));
+            Ok("MS Update Catalog からインストール完了".to_string())
+        }
+    }
+}
+
+pub fn download_file_with_progress<F>(
+    url: &str,
+    dest: &Path,
+    cancel: &Arc<AtomicBool>,
+    mut on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(f32),
+{
+    let client = build_http_client()?;
+    let mut resp = client
+        .get(url)
+        .send()
+        .map_err(|e| format!("ダウンロード接続失敗: {e}"))?;
+
+    if !resp.status().is_success() {
+        return Err(format!("HTTPエラー: {}", resp.status()));
+    }
+
+    let total = resp.content_length().unwrap_or(0);
+    let mut file = fs::File::create(dest).map_err(|e| format!("ファイル作成失敗: {e}"))?;
+    let mut downloaded: u64 = 0;
+    let mut buf = [0u8; 65536];
+
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("キャンセルされました".to_string());
+        }
+        let n = resp.read(&mut buf).map_err(|e| format!("読み込みエラー: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        file.write_all(&buf[..n])
+            .map_err(|e| format!("書き込みエラー: {e}"))?;
+        downloaded += n as u64;
+        if total > 0 {
+            on_progress((downloaded as f32 / total as f32).clamp(0.0, 1.0));
+        }
+    }
+    on_progress(1.0);
+    Ok(())
+}
+
+pub fn extract_cab(cab_path: &Path, dest_dir: &Path) -> Result<(), String> {
+    let cab_s = cab_path.to_string_lossy();
+    let dest_s = dest_dir.to_string_lossy();
+    let (ok, stdout, stderr) =
+        run_hidden_command("expand.exe", &["-F:*", &cab_s, &dest_s])?;
+    if !ok {
+        return Err(format!("CAB展開失敗: {stderr} {stdout}"));
+    }
+    Ok(())
+}
+
+pub fn install_inf_directory(dir: &Path) -> Result<String, String> {
+    let pattern = dir.join("*.inf");
+    let pattern_s = pattern.to_string_lossy();
+    let (ok, stdout, stderr) = run_hidden_command(
+        "pnputil.exe",
+        &["/add-driver", &pattern_s, "/subdirs", "/install"],
+    )?;
+    // pnputil returns 0 (success) or 3010 (reboot required)
+    if ok || stdout.contains("3010") || stdout.contains("再起動") || stdout.contains("reboot") {
+        Ok(stdout)
+    } else {
+        Err(format!("pnputil インストール失敗（管理者権限が必要）: {stderr} {stdout}"))
+    }
+}
+
+fn install_via_wua(update_id: &str) -> Result<(), String> {
+    let safe_id = update_id.replace('\'', "");
+    let ps = format!(
+        r#"
+$session = New-Object -ComObject Microsoft.Update.Session
+$searcher = $session.CreateUpdateSearcher()
+$res = $searcher.Search("IsInstalled=0 and Type='Driver'")
+$toInstall = New-Object -ComObject Microsoft.Update.UpdateColl
+foreach ($u in $res.Updates) {{
+    if ($u.Identity.UpdateID -eq '{safe_id}') {{
+        if (-not $u.EulaAccepted) {{ $u.AcceptEula() }}
+        $toInstall.Add($u) | Out-Null
+    }}
+}}
+if ($toInstall.Count -eq 0) {{ throw "対象の更新が見つかりませんでした" }}
+$downloader = $session.CreateUpdateDownloader()
+$downloader.Updates = $toInstall
+$dlRes = $downloader.Download()
+$installer = $session.CreateUpdateInstaller()
+$installer.Updates = $toInstall
+$instRes = $installer.Install()
+if ($instRes.ResultCode -ne 2 -and $instRes.ResultCode -ne 3) {{
+    throw "インストール結果コード: $($instRes.ResultCode)"
+}}
+"#
+    );
+    let (ok, _, err) = run_powershell(&ps)?;
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("Windows Update インストール失敗: {err}"))
+    }
+}
+
+/// Download a driver package for offline use (without installing).
+pub fn download_driver_package_only(
+    driver: &DriverInfo,
+    dest_root: &Path,
+    cancel: &Arc<AtomicBool>,
+) -> Result<PathBuf, String> {
+    let cand = driver
+        .update
+        .as_ref()
+        .ok_or_else(|| "更新候補がありません".to_string())?;
+    let urls = resolve_catalog_download_urls(&cand.update_id)?;
+    let url = urls.first().ok_or_else(|| "URLなし".to_string())?;
+
+    let safe_name: String = driver
+        .device_name
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .take(40)
+        .collect();
+    let dir = dest_root.join(&safe_name);
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+
+    let cab_path = dir.join("driver.cab");
+    download_file_with_progress(url, &cab_path, cancel, |_| {})?;
+    let ext_dir = dir.join("inf");
+    fs::create_dir_all(&ext_dir).map_err(|e| e.to_string())?;
+    extract_cab(&cab_path, &ext_dir)?;
+    let _ = fs::remove_file(&cab_path);
+    Ok(ext_dir)
+}

@@ -1,0 +1,249 @@
+use crate::models::{BackupEntry, RestorePointEntry};
+use crate::utils::{dir_size_bytes, run_hidden_command, run_powershell};
+use chrono::Local;
+use serde::Deserialize;
+use std::fs;
+use std::path::Path;
+
+/// Export all third-party signed drivers to a timestamped backup directory using pnputil.
+pub fn create_driver_backup(backup_root: &Path, note: &str) -> Result<BackupEntry, String> {
+    let now = Local::now();
+    let id = now.format("backup_%Y%m%d_%H%M%S").to_string();
+    let target_dir = backup_root.join(&id);
+    fs::create_dir_all(&target_dir).map_err(|e| format!("バックアップフォルダ作成失敗: {e}"))?;
+
+    let target_str = target_dir.to_string_lossy();
+    let (ok, stdout, stderr) =
+        run_hidden_command("pnputil.exe", &["/export-driver", "*", &target_str])?;
+
+    if !ok {
+        let _ = fs::remove_dir_all(&target_dir);
+        return Err(format!(
+            "ドライバーのバックアップに失敗しました（管理者権限が必要）: {stderr} {stdout}"
+        ));
+    }
+
+    let driver_count = count_inf_files(&target_dir);
+    let size_mb = dir_size_bytes(&target_dir) as f64 / (1024.0 * 1024.0);
+
+    let entry = BackupEntry {
+        id: id.clone(),
+        created_at: now.format("%Y/%m/%d %H:%M:%S").to_string(),
+        path: target_dir.clone(),
+        driver_count,
+        size_mb,
+        note: if note.is_empty() {
+            "手動フルバックアップ".to_string()
+        } else {
+            note.to_string()
+        },
+    };
+
+    let meta_path = target_dir.join("backup_meta.json");
+    if let Ok(json) = serde_json::to_string_pretty(&entry) {
+        let _ = fs::write(meta_path, json);
+    }
+
+    Ok(entry)
+}
+
+/// List all existing driver backups in backup_root.
+pub fn list_driver_backups(backup_root: &Path) -> Vec<BackupEntry> {
+    let mut entries = Vec::new();
+    let Ok(rd) = fs::read_dir(backup_root) else {
+        return entries;
+    };
+
+    for item in rd.flatten() {
+        let p = item.path();
+        if !p.is_dir() {
+            continue;
+        }
+        let meta_path = p.join("backup_meta.json");
+        if let Ok(txt) = fs::read_to_string(&meta_path) {
+            if let Ok(entry) = serde_json::from_str::<BackupEntry>(&txt) {
+                entries.push(entry);
+                continue;
+            }
+        }
+        let name = p
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        entries.push(BackupEntry {
+            id: name.clone(),
+            created_at: name,
+            path: p.clone(),
+            driver_count: count_inf_files(&p),
+            size_mb: dir_size_bytes(&p) as f64 / (1024.0 * 1024.0),
+            note: "ドライバーバックアップ".to_string(),
+        });
+    }
+
+    entries.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    entries
+}
+
+/// Restore drivers from a backup directory via pnputil.
+pub fn restore_driver_backup(backup_dir: &Path) -> Result<String, String> {
+    let pattern = backup_dir.join("*.inf");
+    let pattern_s = pattern.to_string_lossy();
+    let (ok, stdout, stderr) = run_hidden_command(
+        "pnputil.exe",
+        &["/add-driver", &pattern_s, "/subdirs", "/install"],
+    )?;
+    if ok || stdout.contains("3010") {
+        Ok("バックアップからドライバーを復元しました。必要に応じてPCを再起動してください。"
+            .to_string())
+    } else {
+        Err(format!("復元に失敗しました（管理者権限が必要）: {stderr} {stdout}"))
+    }
+}
+
+pub fn delete_driver_backup(backup_dir: &Path) -> Result<(), String> {
+    fs::remove_dir_all(backup_dir).map_err(|e| format!("バックアップ削除失敗: {e}"))
+}
+
+/// Create a Windows System Restore Point via native srclient.dll (SRSetRestorePointW),
+/// falling back to PowerShell Checkpoint-Computer if needed.
+pub fn create_system_restore_point(description: &str) -> Result<String, String> {
+    #[cfg(windows)]
+    {
+        if create_restore_point_native(description).is_ok() {
+            return Ok(format!("システムの復元ポイント「{description}」を作成しました (srclient)"));
+        }
+    }
+
+    let safe_desc = description.replace('\'', "");
+    let ps = format!(
+        "Enable-ComputerRestore -Drive 'C:\\' -ErrorAction SilentlyContinue; Checkpoint-Computer -Description '{safe_desc}' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop"
+    );
+    let (ok, _, stderr) = run_powershell(&ps)?;
+    if ok {
+        Ok(format!("システムの復元ポイント「{description}」を作成しました"))
+    } else {
+        Err(format!(
+            "復元ポイント作成失敗（管理者権限およびシステムの保護が有効である必要があります）: {}",
+            stderr.trim()
+        ))
+    }
+}
+
+#[cfg(windows)]
+fn create_restore_point_native(description: &str) -> Result<(), String> {
+    use windows::core::{s, w};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+
+    #[repr(C)]
+    struct RestorePointInfo {
+        event_type: u32,
+        restore_point_type: u32,
+        sequence_number: i64,
+        description: [u16; 256],
+    }
+
+    #[repr(C)]
+    struct StateManagerStatus {
+        status: u32,
+        sequence_number: i64,
+    }
+
+    type SrSetRestorePointFn = unsafe extern "system" fn(
+        *const RestorePointInfo,
+        *mut StateManagerStatus,
+    ) -> i32;
+
+    let module = unsafe { LoadLibraryW(w!("srclient.dll")) }.map_err(|e| e.to_string())?;
+    let proc = unsafe { GetProcAddress(module, s!("SRSetRestorePointW")) }
+        .ok_or_else(|| "SRSetRestorePointW not found".to_string())?;
+    let func: SrSetRestorePointFn = unsafe { std::mem::transmute(proc) };
+
+    let mut wide: Vec<u16> = description.encode_utf16().take(63).collect();
+    wide.push(0);
+
+    let mut info = RestorePointInfo {
+        event_type: 100,        // BEGIN_SYSTEM_CHANGE
+        restore_point_type: 12, // MODIFY_SETTINGS
+        sequence_number: 0,
+        description: [0; 256],
+    };
+    for (slot, ch) in info.description.iter_mut().zip(wide) {
+        *slot = ch;
+    }
+
+    let mut status = StateManagerStatus {
+        status: 1,
+        sequence_number: 0,
+    };
+
+    let ok = unsafe { func(&info, &mut status) };
+    if ok != 0 && status.status == 0 {
+        Ok(())
+    } else {
+        Err(format!("SRSetRestorePointW failed (status={})", status.status))
+    }
+}
+
+/// List existing Windows System Restore Points.
+pub fn list_system_restore_points() -> Vec<RestorePointEntry> {
+    let ps = r#"
+try {
+    Get-ComputerRestorePoint -ErrorAction Stop | Select-Object SequenceNumber, Description, CreationTime | ConvertTo-Json -Compress
+} catch {
+    "[]"
+}
+"#;
+    let Ok((_, stdout, _)) = run_powershell(ps) else {
+        return Vec::new();
+    };
+    let trimmed = stdout.trim();
+    if trimmed.is_empty() || trimmed == "[]" {
+        return Vec::new();
+    }
+
+    #[derive(Deserialize)]
+    struct RawRp {
+        #[serde(rename = "SequenceNumber")]
+        seq: Option<u32>,
+        #[serde(rename = "Description")]
+        desc: Option<String>,
+        #[serde(rename = "CreationTime")]
+        time: Option<String>,
+    }
+
+    let items: Vec<RawRp> = if trimmed.starts_with('[') {
+        serde_json::from_str(trimmed).unwrap_or_default()
+    } else {
+        serde_json::from_str::<RawRp>(trimmed)
+            .map(|x| vec![x])
+            .unwrap_or_default()
+    };
+
+    items
+        .into_iter()
+        .map(|r| RestorePointEntry {
+            sequence_number: r.seq.unwrap_or(0),
+            description: r.desc.unwrap_or_default(),
+            creation_time: crate::utils::normalize_driver_date(&r.time.unwrap_or_default()),
+        })
+        .collect()
+}
+
+fn count_inf_files(dir: &Path) -> usize {
+    let mut count = 0;
+    if let Ok(rd) = fs::read_dir(dir) {
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                count += count_inf_files(&p);
+            } else if p
+                .extension()
+                .map(|ext| ext.eq_ignore_ascii_case("inf"))
+                .unwrap_or(false)
+            {
+                count += 1;
+            }
+        }
+    }
+    count
+}
