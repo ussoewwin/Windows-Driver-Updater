@@ -183,6 +183,28 @@ pub struct SystemSummary {
     pub network_adapters: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HistoryAction {
+    Install,
+    Update,
+    Rollback,
+    Uninstall,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateHistoryEntry {
+    pub timestamp: String,
+    pub date_group: String,
+    pub item_name: String,
+    pub category_icon: String,
+    pub action: HistoryAction,
+    pub old_version: String,
+    pub new_version: String,
+    pub source: String,
+    pub success: bool,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OfflineProfile {
     pub created_at: String,

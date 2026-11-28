@@ -232,6 +232,15 @@ const JA: &[(&str, &str)] = &[
     ("SetIgnoredFmt", "無視リスト登録デバイス: {0}件"),
     ("BtnClearIgnored", "無視リストをすべてクリア"),
     ("ModalDrvDetail", "ドライバー詳細: {0}"),
+    ("HistoryTitle", "ドライバー更新履歴"),
+    ("LinkViewHistory", "更新履歴の表示"),
+    ("HistoryCountFmt", "{0} 件の更新履歴があります。"),
+    ("HistoryEmpty", "更新履歴はまだありません。ドライバーやランタイムを更新すると自動的に記録されます。"),
+    ("HistoryClear", "履歴をクリア"),
+    ("HistoryActInstall", "インストール"),
+    ("HistoryActUpdate", "更新"),
+    ("HistoryActRollback", "元に戻す"),
+    ("HistoryActUninstall", "アンインストール"),
 ];
 
 const EN: &[(&str, &str)] = &[
@@ -349,6 +358,15 @@ const EN: &[(&str, &str)] = &[
     ("SetIgnoredFmt", "Ignored devices: {0}"),
     ("BtnClearIgnored", "Clear All Ignored"),
     ("ModalDrvDetail", "Driver Details: {0}"),
+    ("HistoryTitle", "Driver Update History"),
+    ("LinkViewHistory", "View Update History"),
+    ("HistoryCountFmt", "{0} update(s) recorded."),
+    ("HistoryEmpty", "No update history yet. Driver and runtime updates will be recorded here automatically."),
+    ("HistoryClear", "Clear History"),
+    ("HistoryActInstall", "Install"),
+    ("HistoryActUpdate", "Update"),
+    ("HistoryActRollback", "Roll Back"),
+    ("HistoryActUninstall", "Uninstall"),
 ];
 
 const CS: &[(&str, &str)] = &[
@@ -453,6 +471,15 @@ const CS: &[(&str, &str)] = &[
     ("SetIgnoredFmt", "已忽略设备: {0} 项"),
     ("BtnClearIgnored", "清空忽略列表"),
     ("ModalDrvDetail", "驱动详情: {0}"),
+    ("HistoryTitle", "驱动更新历史"),
+    ("LinkViewHistory", "查看更新历史"),
+    ("HistoryCountFmt", "已记录 {0} 条更新历史。"),
+    ("HistoryEmpty", "暂无更新历史。更新驱动或运行库后将自动记录在此。"),
+    ("HistoryClear", "清空历史"),
+    ("HistoryActInstall", "安装"),
+    ("HistoryActUpdate", "更新"),
+    ("HistoryActRollback", "回滚"),
+    ("HistoryActUninstall", "卸载"),
 ];
 
 const CT: &[(&str, &str)] = &[
@@ -524,6 +551,15 @@ const CT: &[(&str, &str)] = &[
     ("SetAutoRp", "更新前自動建立系統還原點（預設: 關閉）"),
     ("SetAutoBackup", "批次更新前自動備份目前驅動"),
     ("SetAutoReboot", "更新完成後自動重新啟動電腦"),
+    ("HistoryTitle", "驅動更新歷史"),
+    ("LinkViewHistory", "檢視更新歷史"),
+    ("HistoryCountFmt", "已記錄 {0} 筆更新歷史。"),
+    ("HistoryEmpty", "尚無更新歷史。更新驅動或執行階段後將自動記錄於此。"),
+    ("HistoryClear", "清除歷史"),
+    ("HistoryActInstall", "安裝"),
+    ("HistoryActUpdate", "更新"),
+    ("HistoryActRollback", "還原"),
+    ("HistoryActUninstall", "解除安裝"),
 ];
 
 const FR: &[(&str, &str)] = &[

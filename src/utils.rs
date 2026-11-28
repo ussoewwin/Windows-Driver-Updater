@@ -1,4 +1,4 @@
-use crate::models::AppConfig;
+use crate::models::{AppConfig, UpdateHistoryEntry};
 use std::path::PathBuf;
 use std::process::Command;
 
@@ -218,6 +218,32 @@ pub fn save_config(cfg: &AppConfig) -> Result<(), String> {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }
     let json = serde_json::to_string_pretty(cfg).map_err(|e| e.to_string())?;
+    std::fs::write(&path, json).map_err(|e| e.to_string())
+}
+
+pub fn history_path() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("DriverUpdater")
+        .join("update_history.json")
+}
+
+pub fn load_update_history() -> Vec<UpdateHistoryEntry> {
+    let path = history_path();
+    if let Ok(data) = std::fs::read_to_string(&path) {
+        if let Ok(list) = serde_json::from_str::<Vec<UpdateHistoryEntry>>(&data) {
+            return list;
+        }
+    }
+    Vec::new()
+}
+
+pub fn save_update_history(entries: &[UpdateHistoryEntry]) -> Result<(), String> {
+    let path = history_path();
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let json = serde_json::to_string_pretty(entries).map_err(|e| e.to_string())?;
     std::fs::write(&path, json).map_err(|e| e.to_string())
 }
 

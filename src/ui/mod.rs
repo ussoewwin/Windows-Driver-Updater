@@ -7,8 +7,8 @@ use crate::driver_scanner;
 use crate::installer;
 use crate::models::{
     AppConfig, BackupEntry, DiagnosticStep, DisplayModeInfo, DriverInfo, DriverStatus, ErrorDevice,
-    GameRuntime, GhostDevice, HvciDriverIssue, MissingDllItem, RestorePointEntry, RuntimeStatus,
-    SystemSummary,
+    GameRuntime, GhostDevice, HistoryAction, HvciDriverIssue, MissingDllItem, RestorePointEntry,
+    RuntimeStatus, SystemSummary, UpdateHistoryEntry,
 };
 use crate::runtimes;
 use crate::tools;
@@ -85,6 +85,7 @@ pub enum WorkerEvent {
         message: String,
         is_error: bool,
     },
+    HistoryRecorded(UpdateHistoryEntry),
 }
 
 pub struct DriverUpdaterApp {
@@ -124,6 +125,8 @@ pub struct DriverUpdaterApp {
     pub expand_runtimes: bool,
     pub expand_uptodate: bool,
     pub selected_driver_detail: Option<DriverInfo>,
+    pub update_history: Vec<UpdateHistoryEntry>,
+    pub show_history_modal: bool,
     pub toast_message: Option<(String, bool)>,
     pub has_scanned_once: bool,
     pub logo_texture: egui::TextureHandle,
@@ -141,6 +144,7 @@ impl DriverUpdaterApp {
 
         let (tx, rx) = mpsc::channel();
         let config = utils::load_config();
+        let update_history = utils::load_update_history();
         let is_admin = utils::is_elevated();
 
         let app = Self {
@@ -174,6 +178,8 @@ impl DriverUpdaterApp {
             expand_runtimes: true,
             expand_uptodate: true,
             selected_driver_detail: None,
+            update_history,
+            show_history_modal: false,
             toast_message: None,
             has_scanned_once: false,
             logo_texture,
@@ -491,6 +497,19 @@ impl DriverUpdaterApp {
             .count()
     }
 
+    pub fn record_history(&mut self, entry: UpdateHistoryEntry) {
+        self.update_history.insert(0, entry);
+        if self.update_history.len() > 500 {
+            self.update_history.truncate(500);
+        }
+        let _ = utils::save_update_history(&self.update_history);
+    }
+
+    pub fn clear_history(&mut self) {
+        self.update_history.clear();
+        let _ = utils::save_update_history(&self.update_history);
+    }
+
     fn poll_events(&mut self) {
         while let Ok(ev) = self.rx.try_recv() {
             match ev {
@@ -521,9 +540,29 @@ impl DriverUpdaterApp {
                     }
                 }
                 WorkerEvent::DriverInstallFinished { device_id, result } => {
+                    let mut history_entry: Option<UpdateHistoryEntry> = None;
                     if let Some(drv) = self.drivers.iter_mut().find(|d| d.device_id == device_id) {
                         match &result {
-                            Ok(_) => {
+                            Ok(msg) => {
+                                let old_ver = drv.driver_version.clone();
+                                let (new_ver, src) = if let Some(u) = &drv.update {
+                                    (u.version.clone(), u.source.label())
+                                } else {
+                                    (drv.driver_version.clone(), "Windows Update".to_string())
+                                };
+                                let now = chrono::Local::now();
+                                history_entry = Some(UpdateHistoryEntry {
+                                    timestamp: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+                                    date_group: now.format("%Y-%m-%d").to_string(),
+                                    item_name: drv.device_name.clone(),
+                                    category_icon: drv.category_icon().to_string(),
+                                    action: HistoryAction::Update,
+                                    old_version: old_ver,
+                                    new_version: new_ver,
+                                    source: src,
+                                    success: true,
+                                    detail: msg.clone(),
+                                });
                                 if let Some(u) = &drv.update {
                                     drv.driver_version = u.version.clone();
                                     drv.driver_date = u.date.clone();
@@ -540,6 +579,9 @@ impl DriverUpdaterApp {
                                 drv.status = DriverStatus::Failed(e.clone());
                             }
                         }
+                    }
+                    if let Some(entry) = history_entry {
+                        self.record_history(entry);
                     }
                     if !self.busy_title.starts_with("アップデート中")
                         && !self.busy_title.starts_with("一括更新")
@@ -567,11 +609,33 @@ impl DriverUpdaterApp {
                 WorkerEvent::RuntimeInstallFinished { runtime_id, result } => {
                     self.is_busy = false;
                     self.progress = 1.0;
+                    let mut history_entry: Option<UpdateHistoryEntry> = None;
                     if let Some(rt) = self.runtimes.iter_mut().find(|r| r.id == runtime_id) {
                         match &result {
-                            Ok(_) => rt.status = RuntimeStatus::Installed,
+                            Ok(msg) => {
+                                let now = chrono::Local::now();
+                                history_entry = Some(UpdateHistoryEntry {
+                                    timestamp: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+                                    date_group: now.format("%Y-%m-%d").to_string(),
+                                    item_name: rt.name.clone(),
+                                    category_icon: "🎮".to_string(),
+                                    action: HistoryAction::Install,
+                                    old_version: rt
+                                        .installed_version
+                                        .clone()
+                                        .unwrap_or_else(|| "—".to_string()),
+                                    new_version: rt.latest_hint.clone(),
+                                    source: "Winget".to_string(),
+                                    success: true,
+                                    detail: msg.clone(),
+                                });
+                                rt.status = RuntimeStatus::Installed;
+                            }
                             Err(e) => rt.status = RuntimeStatus::Failed(e.clone()),
                         }
+                    }
+                    if let Some(entry) = history_entry {
+                        self.record_history(entry);
                     }
                     match result {
                         Ok(msg) => self.toast_message = Some((msg, false)),
@@ -615,6 +679,9 @@ impl DriverUpdaterApp {
                     self.is_busy = false;
                     self.toast_message = Some((message, is_error));
                 }
+                WorkerEvent::HistoryRecorded(entry) => {
+                    self.record_history(entry);
+                }
             }
         }
     }
@@ -652,6 +719,9 @@ impl eframe::App for DriverUpdaterApp {
 
         if self.selected_driver_detail.is_some() {
             views::render_driver_detail_modal(self, ctx);
+        }
+        if self.show_history_modal {
+            views::render_update_history_modal(self, ctx);
         }
     }
 }

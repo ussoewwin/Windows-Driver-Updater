@@ -1,7 +1,7 @@
 use crate::backup;
 use crate::i18n::{t, tf, Arg, LANG_LABELS, LANG_NAMES};
 use crate::installer;
-use crate::models::{DriverInfo, DriverStatus, RuntimeStatus};
+use crate::models::{DriverInfo, DriverStatus, HistoryAction, RuntimeStatus, UpdateHistoryEntry};
 use crate::tools;
 use crate::ui::theme::*;
 use crate::ui::{DriverUpdaterApp, ScanSubView, SidebarTab, ToolSubView, WorkerEvent};
@@ -330,6 +330,31 @@ pub fn render_top_titlebar(app: &mut DriverUpdaterApp, ui: &mut Ui) {
         Rect::from_min_size(Pos2::new(close_rect.left() - btn_w, y0), Vec2::new(btn_w, btn_h));
     let min_rect =
         Rect::from_min_size(Pos2::new(max_rect.left() - btn_w, y0), Vec2::new(btn_w, btn_h));
+    let hist_rect =
+        Rect::from_min_size(Pos2::new(min_rect.left() - 104.0, y0), Vec2::new(98.0, btn_h));
+
+    let hist_resp = ui
+        .interact(hist_rect, ui.id().with("win_history"), Sense::click())
+        .on_hover_text(t(lang, "HistoryTitle"));
+    if hist_resp.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        painter.rect_filled(hist_rect, CornerRadius::same(6), BG_CARD_HOVER);
+    }
+    let hist_col = if app.show_history_modal || hist_resp.hovered() {
+        ACCENT_PRIMARY
+    } else {
+        TEXT_SECONDARY
+    };
+    painter.text(
+        hist_rect.center(),
+        Align2::CENTER_CENTER,
+        format!("🕒 {}", t(lang, "LinkViewHistory")),
+        FontId::proportional(11.5),
+        hist_col,
+    );
+    if hist_resp.clicked() {
+        app.show_history_modal = !app.show_history_modal;
+    }
 
     let min_resp = ui.interact(min_rect, ui.id().with("win_min"), Sense::click());
     if min_resp.hovered() {
@@ -699,15 +724,42 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 .strong()
                                 .color(ACCENT_EMERALD),
                         );
-                        ui.label(
-                            RichText::new(tf(
-                                lang,
-                                "ResSummaryFmt",
-                                &[Arg::from(app.drivers.len()), Arg::from(app.runtimes.len())],
-                            ))
-                            .size(12.5)
-                            .color(TEXT_SECONDARY),
-                        );
+                        ui.horizontal(|ui| {
+                            let summary_txt = if !app.update_history.is_empty() {
+                                tf(
+                                    lang,
+                                    "HistoryCountFmt",
+                                    &[Arg::from(app.update_history.len())],
+                                )
+                            } else {
+                                tf(
+                                    lang,
+                                    "ResSummaryFmt",
+                                    &[Arg::from(app.drivers.len()), Arg::from(app.runtimes.len())],
+                                )
+                            };
+                            ui.label(
+                                RichText::new(summary_txt)
+                                    .size(12.5)
+                                    .color(TEXT_SECONDARY),
+                            );
+                            ui.add_space(6.0);
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(t(lang, "LinkViewHistory"))
+                                            .size(12.5)
+                                            .underline()
+                                            .color(ACCENT_PRIMARY),
+                                    )
+                                    .frame(false),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                app.show_history_modal = true;
+                            }
+                        });
                     });
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         if primary_action_button(ui, t(lang, "BtnRescan"), Vec2::new(116.0, 34.0)) {
@@ -766,6 +818,24 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                     )
                                 };
                                 ui.label(RichText::new(sub).size(12.0).color(TEXT_SECONDARY));
+                                if !app.is_busy {
+                                    ui.add_space(8.0);
+                                    if ui
+                                        .add(
+                                            egui::Button::new(
+                                                RichText::new(t(lang, "LinkViewHistory"))
+                                                    .size(12.0)
+                                                    .underline()
+                                                    .color(ACCENT_PRIMARY),
+                                            )
+                                            .frame(false),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        app.show_history_modal = true;
+                                    }
+                                }
 
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ui
@@ -980,6 +1050,21 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                 app.is_busy = true;
                 thread::spawn(move || {
                     let res = backup::rollback_device_driver(&drv.device_id, &drv.device_name, &dir);
+                    if let Ok(msg) = &res {
+                        let now = chrono::Local::now();
+                        let _ = tx.send(WorkerEvent::HistoryRecorded(UpdateHistoryEntry {
+                            timestamp: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            date_group: now.format("%Y-%m-%d").to_string(),
+                            item_name: drv.device_name.clone(),
+                            category_icon: drv.category_icon().to_string(),
+                            action: HistoryAction::Rollback,
+                            old_version: drv.driver_version.clone(),
+                            new_version: "Previous".to_string(),
+                            source: "Local".to_string(),
+                            success: true,
+                            detail: msg.clone(),
+                        }));
+                    }
                     let _ = tx.send(WorkerEvent::Toast {
                         message: res.clone().unwrap_or_else(|e| e),
                         is_error: res.is_err(),
@@ -997,6 +1082,21 @@ pub fn render_scan_results(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         &drv.device_name,
                         &dir,
                     );
+                    if let Ok(msg) = &res {
+                        let now = chrono::Local::now();
+                        let _ = tx.send(WorkerEvent::HistoryRecorded(UpdateHistoryEntry {
+                            timestamp: now.format("%Y-%m-%d %H:%M:%S").to_string(),
+                            date_group: now.format("%Y-%m-%d").to_string(),
+                            item_name: drv.device_name.clone(),
+                            category_icon: drv.category_icon().to_string(),
+                            action: HistoryAction::Uninstall,
+                            old_version: drv.driver_version.clone(),
+                            new_version: "Removed".to_string(),
+                            source: "Local".to_string(),
+                            success: true,
+                            detail: msg.clone(),
+                        }));
+                    }
                     let _ = tx.send(WorkerEvent::Toast {
                         message: res.clone().unwrap_or_else(|e| e),
                         is_error: res.is_err(),
@@ -2718,6 +2818,200 @@ pub fn render_driver_detail_modal(app: &mut DriverUpdaterApp, ctx: &egui::Contex
     if !open {
         app.selected_driver_detail = None;
     }
+}
+
+pub fn render_update_history_modal(app: &mut DriverUpdaterApp, ctx: &egui::Context) {
+    let lang = app.lang();
+    let mut open = app.show_history_modal;
+    let mut clear_requested = false;
+
+    egui::Window::new(t(lang, "HistoryTitle"))
+        .open(&mut open)
+        .collapsible(false)
+        .resizable(true)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .default_width(640.0)
+        .default_height(460.0)
+        .frame(
+            egui::Frame::window(&ctx.style())
+                .fill(BG_SIDEBAR)
+                .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                .corner_radius(CornerRadius::same(10)),
+        )
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(tf(
+                        lang,
+                        "HistoryCountFmt",
+                        &[Arg::from(app.update_history.len())],
+                    ))
+                    .size(12.5)
+                    .color(TEXT_SECONDARY),
+                );
+                if !app.update_history.is_empty() {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if ui
+                            .add(
+                                egui::Button::new(
+                                    RichText::new(t(lang, "HistoryClear"))
+                                        .size(11.5)
+                                        .color(TEXT_SECONDARY),
+                                )
+                                .fill(BG_CARD)
+                                .corner_radius(CornerRadius::same(6)),
+                            )
+                            .clicked()
+                        {
+                            clear_requested = true;
+                        }
+                    });
+                }
+            });
+
+            ui.add_space(6.0);
+            ui.separator();
+            ui.add_space(6.0);
+
+            if app.update_history.is_empty() {
+                ui.add_space(60.0);
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("🕒").size(32.0).color(TEXT_SECONDARY));
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(t(lang, "HistoryEmpty"))
+                            .size(13.0)
+                            .color(TEXT_SECONDARY),
+                    );
+                });
+                ui.add_space(60.0);
+            } else {
+                egui::ScrollArea::vertical()
+                    .auto_shrink([false, false])
+                    .max_height(380.0)
+                    .show(ui, |ui| {
+                        let line_x = ui.min_rect().left() + 14.0;
+                        let start_y = ui.cursor().top() + 12.0;
+
+                        let mut current_date = String::new();
+                        for entry in &app.update_history {
+                            if entry.date_group != current_date {
+                                if !current_date.is_empty() {
+                                    ui.add_space(10.0);
+                                }
+                                current_date = entry.date_group.clone();
+
+                                // Date header row with cyan timeline dot
+                                let row_resp = ui.horizontal(|ui| {
+                                    let (dot_rect, _) =
+                                        ui.allocate_exact_size(Vec2::new(28.0, 22.0), Sense::hover());
+                                    ui.painter().circle_filled(
+                                        Pos2::new(line_x, dot_rect.center().y),
+                                        4.5,
+                                        ACCENT_PRIMARY,
+                                    );
+                                    ui.label(
+                                        RichText::new(&current_date)
+                                            .size(13.5)
+                                            .strong()
+                                            .color(TEXT_PRIMARY),
+                                    );
+                                });
+                                let _ = row_resp;
+                                ui.add_space(4.0);
+                            }
+
+                            // Entry row indented to the right of timeline
+                            ui.horizontal(|ui| {
+                                ui.add_space(28.0);
+                                let row_w = (ui.available_width() - 8.0).max(260.0);
+                                egui::Frame::new()
+                                    .fill(BG_CARD)
+                                    .corner_radius(CornerRadius::same(7))
+                                    .stroke(Stroke::new(1.0_f32, BORDER_SUBTLE))
+                                    .inner_margin(egui::Margin::symmetric(12, 8))
+                                    .show(ui, |ui| {
+                                        ui.set_width((row_w - 24.0).max(240.0));
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                RichText::new(&entry.category_icon).size(15.0),
+                                            );
+                                            ui.add_space(4.0);
+                                            ui.add(
+                                                egui::Label::new(
+                                                    RichText::new(&entry.item_name)
+                                                        .size(13.0)
+                                                        .color(TEXT_PRIMARY),
+                                                )
+                                                .truncate(),
+                                            );
+                                            ui.add_space(4.0);
+
+                                            let tooltip = format!(
+                                                "{}\n{} → {}\nSource: {}\n{}",
+                                                entry.timestamp,
+                                                entry.old_version,
+                                                entry.new_version,
+                                                entry.source,
+                                                entry.detail
+                                            );
+                                            ui.label(
+                                                RichText::new("ⓘ")
+                                                    .size(13.0)
+                                                    .color(TEXT_SECONDARY),
+                                            )
+                                            .on_hover_text(tooltip);
+
+                                            ui.with_layout(
+                                                Layout::right_to_left(Align::Center),
+                                                |ui| {
+                                                    let (act_lbl, act_col) = match entry.action {
+                                                        HistoryAction::Install => (
+                                                            t(lang, "HistoryActInstall"),
+                                                            ACCENT_EMERALD,
+                                                        ),
+                                                        HistoryAction::Update => (
+                                                            t(lang, "HistoryActUpdate"),
+                                                            ACCENT_PRIMARY,
+                                                        ),
+                                                        HistoryAction::Rollback => (
+                                                            t(lang, "HistoryActRollback"),
+                                                            ACCENT_AMBER,
+                                                        ),
+                                                        HistoryAction::Uninstall => (
+                                                            t(lang, "HistoryActUninstall"),
+                                                            ACCENT_DANGER,
+                                                        ),
+                                                    };
+                                                    ui.label(
+                                                        RichText::new(act_lbl)
+                                                            .size(12.0)
+                                                            .color(act_col),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                    });
+                            });
+                            ui.add_space(4.0);
+                        }
+
+                        // Subtle vertical timeline connector line behind dots
+                        let end_y = ui.cursor().top() - 6.0;
+                        if end_y > start_y {
+                            ui.painter().line_segment(
+                                [Pos2::new(line_x, start_y), Pos2::new(line_x, end_y)],
+                                Stroke::new(1.0_f32, BORDER_SUBTLE),
+                            );
+                        }
+                    });
+            }
+        });
+
+    if clear_requested {
+        app.clear_history();
+    }
+    app.show_history_modal = open;
 }
 
 fn primary_action_button(ui: &mut Ui, label: &str, size: Vec2) -> bool {
