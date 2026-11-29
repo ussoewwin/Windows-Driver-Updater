@@ -114,7 +114,25 @@ fn json_to_string_vec(val: Option<serde_json::Value>) -> Vec<String> {
 /// 2. 無効なデバイスデータのクリーンアップ: 切断済み(ゴースト)PnPデバイスのスキャン
 pub fn scan_ghost_devices() -> Result<Vec<GhostDevice>, String> {
     let ps = r#"
-Get-PnpDevice | Where-Object { $_.Status -eq 'Unknown' -and $_.Present -eq $false } | Select-Object InstanceId, FriendlyName, Class | ConvertTo-Json -Compress
+Get-PnpDevice | Where-Object { $_.Status -eq 'Unknown' -and $_.Present -eq $false } | ForEach-Object {
+    $id = $_.InstanceId
+    $props = Get-PnpDeviceProperty -InstanceId $id -KeyName 'DEVPKEY_Device_DriverInfPath','DEVPKEY_Device_DriverVersion','DEVPKEY_Device_DriverProvider' -ErrorAction SilentlyContinue
+    $inf = ''; $ver = ''; $prov = ''
+    foreach ($p in $props) {
+        if ($p.KeyName -eq 'DEVPKEY_Device_DriverInfPath') { $inf = [string]$p.Data }
+        elseif ($p.KeyName -eq 'DEVPKEY_Device_DriverVersion') { $ver = [string]$p.Data }
+        elseif ($p.KeyName -eq 'DEVPKEY_Device_DriverProvider') { $prov = [string]$p.Data }
+    }
+    [PSCustomObject]@{
+        InstanceId = $id
+        FriendlyName = $_.FriendlyName
+        Class = $_.Class
+        Manufacturer = [string]$_.Manufacturer
+        Provider = $prov
+        DriverVersion = $ver
+        InfName = $inf
+    }
+} | ConvertTo-Json -Compress
 "#;
     let (_, stdout, _) = run_powershell(ps)?;
     let trimmed = stdout.trim();
@@ -130,6 +148,14 @@ Get-PnpDevice | Where-Object { $_.Status -eq 'Unknown' -and $_.Present -eq $fals
         name: Option<String>,
         #[serde(rename = "Class")]
         class: Option<String>,
+        #[serde(rename = "Manufacturer")]
+        manufacturer: Option<String>,
+        #[serde(rename = "Provider")]
+        provider: Option<String>,
+        #[serde(rename = "DriverVersion")]
+        driver_version: Option<String>,
+        #[serde(rename = "InfName")]
+        inf_name: Option<String>,
     }
 
     let items: Vec<RawGhost> = if trimmed.starts_with('[') {
@@ -148,6 +174,10 @@ Get-PnpDevice | Where-Object { $_.Status -eq 'Unknown' -and $_.Present -eq $fals
                 instance_id: id,
                 friendly_name: g.name.unwrap_or_else(|| "不明なデバイス".to_string()),
                 class: g.class.unwrap_or_else(|| "Unknown".to_string()),
+                manufacturer: g.manufacturer.unwrap_or_default(),
+                provider: g.provider.unwrap_or_default(),
+                driver_version: g.driver_version.unwrap_or_default(),
+                inf_name: g.inf_name.unwrap_or_default(),
             })
         })
         .collect())

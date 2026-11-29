@@ -122,6 +122,14 @@ pub struct GhostDevice {
     pub instance_id: String,
     pub friendly_name: String,
     pub class: String,
+    #[serde(default)]
+    pub manufacturer: String,
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub driver_version: String,
+    #[serde(default)]
+    pub inf_name: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -232,6 +240,8 @@ pub struct AppConfig {
     pub download_dir: PathBuf,
     pub ignored_device_ids: HashSet<String>,
     #[serde(default)]
+    pub ignored_ghost_device_ids: HashSet<String>,
+    #[serde(default)]
     pub skipped_update_ids: HashSet<String>,
 }
 
@@ -252,6 +262,7 @@ impl Default for AppConfig {
             backup_dir: base.join("Backups"),
             download_dir: base.join("Downloads"),
             ignored_device_ids: HashSet::new(),
+            ignored_ghost_device_ids: HashSet::new(),
             skipped_update_ids: HashSet::new(),
         }
     }

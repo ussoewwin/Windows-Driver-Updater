@@ -486,6 +486,24 @@ impl DriverUpdaterApp {
         let _ = utils::save_config(&self.config);
     }
 
+    pub fn toggle_ignore_ghost_device(&mut self, instance_id: &str) {
+        if self.config.ignored_ghost_device_ids.contains(instance_id) {
+            self.config.ignored_ghost_device_ids.remove(instance_id);
+        } else {
+            self.config
+                .ignored_ghost_device_ids
+                .insert(instance_id.to_string());
+        }
+        let _ = utils::save_config(&self.config);
+    }
+
+    pub fn active_ghost_count(&self) -> usize {
+        self.ghost_devices
+            .iter()
+            .filter(|g| !self.config.ignored_ghost_device_ids.contains(&g.instance_id))
+            .count()
+    }
+
     pub fn lang(&self) -> crate::i18n::Lang {
         crate::i18n::lang_index(&self.config.language)
     }
