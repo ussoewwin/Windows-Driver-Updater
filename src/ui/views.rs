@@ -2219,20 +2219,28 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                             .set_file_name("hardware_profile.json")
                             .save_file()
                         {
-                            let drivers_to_export = if app.drivers.is_empty() {
-                                crate::driver_scanner::scan_local_drivers(&app.config)
-                                    .unwrap_or_default()
+                            if app.drivers.is_empty() {
+                                // No scan yet: enumerate in the background so the UI never freezes
+                                let tx = app.tx.clone();
+                                let cfg = app.config.clone();
+                                app.is_busy = true;
+                                thread::spawn(move || {
+                                    let list =
+                                        crate::driver_scanner::scan_local_drivers(&cfg)
+                                            .unwrap_or_default();
+                                    let res = if list.is_empty() {
+                                        Err("ドライバー情報を取得できなかったためエクスポートを中止しました"
+                                            .to_string())
+                                    } else {
+                                        tools::export_offline_profile(&list, &path)
+                                    };
+                                    let _ = tx.send(WorkerEvent::Toast {
+                                        message: res.clone().unwrap_or_else(|e| e),
+                                        is_error: res.is_err(),
+                                    });
+                                });
                             } else {
-                                app.drivers.clone()
-                            };
-                            if drivers_to_export.is_empty() {
-                                app.toast_message = Some((
-                                    "ドライバー情報を取得できなかったためエクスポートを中止しました"
-                                        .to_string(),
-                                    true,
-                                ));
-                            } else {
-                                match tools::export_offline_profile(&drivers_to_export, &path) {
+                                match tools::export_offline_profile(&app.drivers, &path) {
                                     Ok(m) => app.toast_message = Some((m, false)),
                                     Err(e) => app.toast_message = Some((e, true)),
                                 }
@@ -2312,12 +2320,9 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                             let tx = app.tx.clone();
                             app.is_busy = true;
                             thread::spawn(move || {
-                                let res = installer::install_inf_directory(&folder);
+                                let res = installer::install_offline_packages(&folder);
                                 let _ = tx.send(WorkerEvent::Toast {
-                                    message: res
-                                        .clone()
-                                        .map(|_| "Offline driver package installed.".to_string())
-                                        .unwrap_or_else(|e| e),
+                                    message: res.clone().unwrap_or_else(|e| e),
                                     is_error: res.is_err(),
                                 });
                             });

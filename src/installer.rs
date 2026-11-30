@@ -363,6 +363,86 @@ pub fn download_driver_package_only(
         let _ = fs::remove_file(&file_path);
         Ok(ext_dir)
     } else {
+        // Record the silent-install arguments so the offline installer step can run this package later.
+        let args = match &cand.source {
+            UpdateSource::VendorOfficial(v) if v.eq_ignore_ascii_case("NVIDIA") => {
+                "-s -noreboot -noeula"
+            }
+            _ => "/S /silent /quiet /norestart",
+        };
+        let _ = fs::write(dir.join("silent_args.txt"), args);
         Ok(file_path)
+    }
+}
+
+/// Install everything in an offline package folder: INF drivers via pnputil and
+/// vendor installers (.exe) that have a `silent_args.txt` next to them.
+pub fn install_offline_packages(root: &Path) -> Result<String, String> {
+    let mut inf_found = false;
+    let mut exes: Vec<(PathBuf, Vec<String>)> = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(cur) = stack.pop() {
+        let Ok(rd) = fs::read_dir(&cur) else {
+            continue;
+        };
+        let mut has_args: Option<Vec<String>> = None;
+        let mut local_exes: Vec<PathBuf> = Vec::new();
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                stack.push(p);
+                continue;
+            }
+            let name = p
+                .file_name()
+                .map(|n| n.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if name == "silent_args.txt" {
+                if let Ok(txt) = fs::read_to_string(&p) {
+                    has_args = Some(txt.split_whitespace().map(ToString::to_string).collect());
+                }
+            } else if name.ends_with(".inf") {
+                inf_found = true;
+            } else if name.ends_with(".exe") {
+                local_exes.push(p);
+            }
+        }
+        if let Some(args) = has_args {
+            for exe in local_exes {
+                exes.push((exe, args.clone()));
+            }
+        }
+    }
+
+    if !inf_found && exes.is_empty() {
+        return Err("指定フォルダにインストール可能なドライバーパッケージ (INF / 公式インストーラ) がありません".to_string());
+    }
+
+    let mut done = 0usize;
+    let mut failures: Vec<String> = Vec::new();
+
+    if inf_found {
+        match install_inf_directory(root) {
+            Ok(_) => done += 1,
+            Err(e) => failures.push(e),
+        }
+    }
+    for (exe, args) in exes {
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        match run_hidden_command(exe.to_str().unwrap_or_default(), &arg_refs) {
+            Ok((true, _, _)) => done += 1,
+            Ok((false, _, err)) => failures.push(format!("{}: {}", exe.display(), err.trim())),
+            Err(e) => failures.push(e),
+        }
+    }
+
+    if failures.is_empty() {
+        Ok(format!("{done} 件のパッケージをインストールしました"))
+    } else {
+        Err(format!(
+            "成功 {done} 件 / 失敗 {} 件: {}",
+            failures.len(),
+            failures.join(" | ")
+        ))
     }
 }

@@ -137,7 +137,8 @@ fn query_nvidia_official_driver(
     whql_only: bool,
 ) -> Option<DriverUpdateCandidate> {
     // psid=127 (GeForce RTX 40/50/30/20 desktop unified DCH), osID=135 (Win11 x64), languageCode=1041 (ja-JP), dch=1, upCRD=0 (Game Ready)
-    let (beta_flag, whql_flag) = if whql_only { (0, 1) } else { (1, 0) };
+    // isWHQL=1 limits results to WHQL builds; isWHQL=0 lifts that limit. beta stays 0 because beta=1 returns an empty list.
+    let (beta_flag, whql_flag) = if whql_only { (0, 1) } else { (0, 0) };
     let url = format!(
         "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=127&pfid=996&osID=135&languageCode=1041&beta={beta_flag}&isWHQL={whql_flag}&dltype=-1&dch=1&upCRD=0&qnf=0&sort1=0&numberOfResults=1"
     );

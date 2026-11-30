@@ -201,13 +201,9 @@ pub fn rollback_device_driver(
         }
     }
 
-    // 2. Fallback: look for a matching single-device backup OR a full backup (never another device's single backup)
+    // 2. Fallback: restore ONLY a backup that was taken for this exact device
     let backups = list_driver_backups(backup_root);
-    if let Some(b) = backups
-        .iter()
-        .find(|b| b.note.contains(device_name))
-        .or_else(|| backups.iter().find(|b| b.id.starts_with("backup_")))
-    {
+    if let Some(b) = backups.iter().find(|b| b.note.contains(device_name)) {
         return restore_driver_backup(&b.path).map(|_| {
             format!(
                 "バックアップ ({}) から {} のドライバーを元に戻しました",
@@ -217,7 +213,7 @@ pub fn rollback_device_driver(
     }
 
     Err(format!(
-        "{device_name} にはロールバック可能な旧バージョンも、復元用バックアップも見つかりませんでした。"
+        "{device_name} にはロールバック可能な旧バージョンも、このデバイス専用のバックアップも見つかりませんでした。"
     ))
 }
 

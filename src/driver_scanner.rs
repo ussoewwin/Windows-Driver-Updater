@@ -152,7 +152,8 @@ fn scan_local_drivers_native(config: &AppConfig) -> Option<Vec<DriverInfo>> {
         return None;
     }
     let set = DeviceSet(raw_set);
-    let unsigned_ids = fetch_unsigned_device_ids();
+    // Signature lookup runs in parallel with native enumeration so it adds no extra scan time.
+    let unsigned_handle = std::thread::spawn(fetch_unsigned_device_ids);
 
     let mut seen = HashSet::new();
     let mut drivers = Vec::new();
@@ -249,7 +250,7 @@ fn scan_local_drivers_native(config: &AppConfig) -> Option<Vec<DriverInfo>> {
         if cm_ret != 0 {
             problem_code = 0;
         }
-        let is_signed = !unsigned_ids.contains(&device_id.to_ascii_uppercase());
+        let is_signed = true;
 
         drivers.push(DriverInfo {
             device_name: name,
@@ -266,6 +267,14 @@ fn scan_local_drivers_native(config: &AppConfig) -> Option<Vec<DriverInfo>> {
             status,
             update: None,
         });
+    }
+
+    if let Ok(unsigned_ids) = unsigned_handle.join() {
+        for d in drivers.iter_mut() {
+            if unsigned_ids.contains(&d.device_id.to_ascii_uppercase()) {
+                d.is_signed = false;
+            }
+        }
     }
 
     Some(drivers)
