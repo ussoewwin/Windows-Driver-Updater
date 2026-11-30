@@ -236,6 +236,18 @@ fn find_matching_installed(apps: &[(String, String)], id: &str, keywords: &[&str
         let matched = match id {
             "vcredist_x64" => lower.contains("visual c++") && (lower.contains("2015") || lower.contains("2022")) && lower.contains("x64"),
             "vcredist_x86" => lower.contains("visual c++") && (lower.contains("2015") || lower.contains("2022")) && lower.contains("x86"),
+            // Oracle: "Java(TM) SE Development Kit 25.0.1 (64-bit)", Temurin: "Eclipse Temurin JDK with Hotspot 21.0.5+11 (x64)"
+            // → match on "JDK / Development Kit" (never JRE) plus the major version from DisplayVersion or the name.
+            "jdk_21" | "jdk_25" => {
+                let major = if id == "jdk_25" { "25" } else { "21" };
+                let is_jdk = (lower.contains("jdk") || lower.contains("development kit"))
+                    && !lower.contains("jre");
+                let ver_major = ver.split('.').next().unwrap_or("");
+                let name_has_major = lower.contains(&format!(" {major}."))
+                    || lower.contains(&format!(" {major} "))
+                    || lower.ends_with(&format!(" {major}"));
+                is_jdk && (ver_major == major || name_has_major)
+            }
             _ => keywords.iter().any(|k| lower.contains(k)),
         };
         if matched {
