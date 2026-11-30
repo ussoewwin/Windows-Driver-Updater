@@ -30,7 +30,7 @@
 Run `DriverUpdater.exe` (Administrator privileges are requested automatically via the embedded UAC manifest so driver installation, backup/restore, and repair tools work immediately).
 
 <p align="center">
-  <img src="png/01.png" alt="Home Dashboard" width="840" />
+  <img src="png/01.png" alt="Home Dashboard" width="500" />
 </p>
 
 - **Top KPI Cards**: Shows detected driver count, available updates, verified Game DLL/Runtime status, and unplugged (ghost) PnP devices at a glance.
@@ -43,7 +43,7 @@ Run `DriverUpdater.exe` (Administrator privileges are requested automatically vi
 ### 2. Multi-Source Driver Scan
 
 <p align="center">
-  <img src="png/02.png" alt="Scanning Progress" width="840" />
+  <img src="png/02.png" alt="Scanning Progress" width="500" />
 </p>
 
 - Enumerates local PnP devices via Windows `SetupAPI` and checks updates across **Windows Update COM**, **Vendor Official APIs**, and **Microsoft Update Catalog** (2-stage HWID lookup with retry backoff).
@@ -54,7 +54,7 @@ Run `DriverUpdater.exe` (Administrator privileges are requested automatically vi
 ### 3. Scan Results & Game Runtimes
 
 <p align="center">
-  <img src="png/03.png" alt="Scan Results and Game Runtimes" width="840" />
+  <img src="png/03.png" alt="Scan Results and Game Runtimes" width="500" />
 </p>
 
 - Displays the total number of detected device drivers and game components, along with a direct **View Update History** link and **Rescan** button.
@@ -67,7 +67,7 @@ Run `DriverUpdater.exe` (Administrator privileges are requested automatically vi
 ### 4. Installed Drivers & Per-Device Actions (`•••`)
 
 <p align="center">
-  <img src="png/04.png" alt="Installed Drivers and Context Menu" width="840" />
+  <img src="png/04.png" alt="Installed Drivers and Context Menu" width="500" />
 </p>
 
 Clicking the **`•••`** button on any driver row opens the per-device action menu:
@@ -87,7 +87,7 @@ Clicking the **`•••`** button on any driver row opens the per-device actio
 ### 5. Diagnostics, Repair & Maintenance Tools
 
 <p align="center">
-  <img src="png/05.png" alt="Diagnostics and Maintenance Tools" width="840" />
+  <img src="png/05.png" alt="Diagnostics and Maintenance Tools" width="500" />
 </p>
 
 Open the **Tools** tab in the left sidebar to access 10 built-in utilities:
@@ -110,7 +110,7 @@ Open the **Tools** tab in the left sidebar to access 10 built-in utilities:
 ### 6. Settings
 
 <p align="center">
-  <img src="png/06.png" alt="Settings" width="840" />
+  <img src="png/06.png" alt="Settings" width="500" />
 </p>
 
 - **Language**: Switch instantaneously between Japanese, English, Simplified Chinese, Traditional Chinese, French, and Spanish.
