@@ -130,17 +130,38 @@ struct NvidiaDownloadInfo {
     name: Option<String>,
 }
 
-/// Query NVIDIA's official driver service for latest Game Ready driver (Windows 10/11 64-bit).
+/// Query NVIDIA's official driver service for the latest DCH driver (Windows 10/11 64-bit),
+/// selecting the matching product family (GeForce Game Ready vs RTX/Quadro Workstation vs Data Center).
 fn query_nvidia_official_driver(
     client: &Client,
     drv: &DriverInfo,
     whql_only: bool,
 ) -> Option<DriverUpdateCandidate> {
-    // psid=127 (GeForce RTX 40/50/30/20 desktop unified DCH), osID=135 (Win11 x64), languageCode=1041 (ja-JP), dch=1, upCRD=0 (Game Ready)
+    let name_low = drv.device_name.to_ascii_lowercase();
+    let (psid, pfid) = if name_low.contains("quadro")
+        || name_low.contains("rtx a")
+        || name_low.contains("rtx pro")
+        || name_low.contains("ada generation")
+        || name_low.contains("nvs")
+    {
+        // NVIDIA RTX / Quadro Workstation (Desktop & Notebook unified DCH)
+        (130, 1016)
+    } else if name_low.contains("tesla")
+        || name_low.contains("a100")
+        || name_low.contains("h100")
+        || name_low.contains("l40")
+    {
+        // NVIDIA Data Center / Tesla
+        (127, 996)
+    } else {
+        // NVIDIA GeForce Game Ready (Desktop & Notebook unified DCH)
+        (131, 1067)
+    };
+
     // isWHQL=1 limits results to WHQL builds; isWHQL=0 lifts that limit. beta stays 0 because beta=1 returns an empty list.
     let (beta_flag, whql_flag) = if whql_only { (0, 1) } else { (0, 0) };
     let url = format!(
-        "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=127&pfid=996&osID=135&languageCode=1041&beta={beta_flag}&isWHQL={whql_flag}&dltype=-1&dch=1&upCRD=0&qnf=0&sort1=0&numberOfResults=1"
+        "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid={psid}&pfid={pfid}&osID=135&languageCode=1041&beta={beta_flag}&isWHQL={whql_flag}&dltype=-1&dch=1&upCRD=0&qnf=0&sort1=0&numberOfResults=1"
     );
     let resp = client.get(&url).send().ok()?;
     if !resp.status().is_success() {
@@ -153,7 +174,7 @@ fn query_nvidia_official_driver(
         .next()?
         .download_info?;
 
-    let nv_ver = info.version?.trim().to_string(); // e.g. "566.36"
+    let nv_ver = info.version?.trim().to_string(); // e.g. "621.40"
     let dl_url = info.download_url?.trim().to_string();
     if nv_ver.is_empty() || dl_url.is_empty() {
         return None;
@@ -167,11 +188,13 @@ fn query_nvidia_official_driver(
 
     let date_raw = info.release_date.unwrap_or_default();
     let date_norm = normalize_driver_date(date_raw.split_whitespace().next().unwrap_or(&date_raw));
+    let clean_title = info
+        .name
+        .map(|n| n.replace("%20", " "))
+        .unwrap_or_else(|| format!("NVIDIA GeForce Game Ready Driver {nv_ver}"));
 
     Some(DriverUpdateCandidate {
-        title: info
-            .name
-            .unwrap_or_else(|| format!("NVIDIA GeForce Game Ready Driver {nv_ver}")),
+        title: clean_title,
         version: nv_ver,
         date: date_norm,
         size_str: info.file_size.unwrap_or_else(|| "約 700 MB".to_string()),

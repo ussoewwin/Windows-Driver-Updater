@@ -74,7 +74,7 @@ const RUNTIME_CATALOG: &[RuntimeDef] = &[
         name: "Java Development Kit 25 (64-bit)",
         winget_id: "Oracle.JDK.25",
         category: "Java ランタイム",
-        match_keywords: &["java", "jdk 25", "development kit 25"],
+        match_keywords: &["jdk 25", "development kit 25", "java 25", "temurin 25", "openjdk 25"],
         description: "最新 Java 25 ランタイム / 開発キット (64-bit)",
     },
     RuntimeDef {

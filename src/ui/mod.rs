@@ -85,6 +85,10 @@ pub enum WorkerEvent {
         message: String,
         is_error: bool,
     },
+    HvciDriverRemoved {
+        inf_name: String,
+        result: Result<String, String>,
+    },
     HistoryRecorded(UpdateHistoryEntry),
 }
 
@@ -696,6 +700,19 @@ impl DriverUpdaterApp {
                 WorkerEvent::Toast { message, is_error } => {
                     self.is_busy = false;
                     self.toast_message = Some((message, is_error));
+                }
+                WorkerEvent::HvciDriverRemoved { inf_name, result } => {
+                    self.is_busy = false;
+                    match result {
+                        Ok(msg) => {
+                            self.hvci_issues
+                                .retain(|i| !i.inf_name.eq_ignore_ascii_case(&inf_name));
+                            self.toast_message = Some((msg, false));
+                        }
+                        Err(e) => {
+                            self.toast_message = Some((e, true));
+                        }
+                    }
                 }
                 WorkerEvent::HistoryRecorded(entry) => {
                     self.record_history(entry);

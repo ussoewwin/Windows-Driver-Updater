@@ -2174,9 +2174,9 @@ fn render_tool_hvci_drivers(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         app.is_busy = true;
                         thread::spawn(move || {
                             let res = tools::uninstall_incompatible_driver(&inf, &bdir);
-                            let _ = tx.send(WorkerEvent::Toast {
-                                message: res.clone().unwrap_or_else(|e| e),
-                                is_error: res.is_err(),
+                            let _ = tx.send(WorkerEvent::HvciDriverRemoved {
+                                inf_name: inf,
+                                result: res,
                             });
                         });
                     }
@@ -2486,16 +2486,36 @@ pub fn render_settings_tab(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         );
                         ui.add_space(6.0);
                         changed |= ui
-                            .checkbox(&mut app.config.use_windows_update, t(lang, "SetUseWua"))
+                            .checkbox(
+                                &mut app.config.use_windows_update,
+                                RichText::new(t(lang, "SetUseWua"))
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
+                            )
                             .changed();
                         changed |= ui
-                            .checkbox(&mut app.config.use_ms_catalog, t(lang, "SetUseCatalog"))
+                            .checkbox(
+                                &mut app.config.use_ms_catalog,
+                                RichText::new(t(lang, "SetUseCatalog"))
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
+                            )
                             .changed();
                         changed |= ui
-                            .checkbox(&mut app.config.use_vendor_official, t(lang, "SetUseVendor"))
+                            .checkbox(
+                                &mut app.config.use_vendor_official,
+                                RichText::new(t(lang, "SetUseVendor"))
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
+                            )
                             .changed();
                         changed |= ui
-                            .checkbox(&mut app.config.whql_only, t(lang, "SetWhqlOnly"))
+                            .checkbox(
+                                &mut app.config.whql_only,
+                                RichText::new(t(lang, "SetWhqlOnly"))
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
+                            )
                             .changed();
 
                         ui.add_space(12.0);
@@ -2507,18 +2527,27 @@ pub fn render_settings_tab(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         );
                         ui.add_space(6.0);
                         changed |= ui
-                            .checkbox(&mut app.config.auto_restore_point, t(lang, "SetAutoRp"))
+                            .checkbox(
+                                &mut app.config.auto_restore_point,
+                                RichText::new(t(lang, "SetAutoRp"))
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
+                            )
                             .changed();
                         changed |= ui
                             .checkbox(
                                 &mut app.config.auto_backup_before_update,
-                                t(lang, "SetAutoBackup"),
+                                RichText::new(t(lang, "SetAutoBackup"))
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
                             )
                             .changed();
                         changed |= ui
                             .checkbox(
                                 &mut app.config.auto_reboot_after_update,
-                                t(lang, "SetAutoReboot"),
+                                RichText::new(t(lang, "SetAutoReboot"))
+                                    .size(13.0)
+                                    .color(TEXT_PRIMARY),
                             )
                             .changed();
 

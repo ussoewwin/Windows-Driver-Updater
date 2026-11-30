@@ -315,11 +315,20 @@ fn fetch_catalog_entries_for_hwid(
             continue;
         }
 
-        // Filter out non-x64 / legacy OS / ARM64 / Server-only packages
+        // Filter out non-x64 / x86-only / legacy OS / ARM64 packages
         let products = cells[2].text().collect::<String>().to_ascii_lowercase();
         let title_low = title.to_ascii_lowercase();
+        let is_x86_only = (title_low.contains("x86")
+            || title_low.contains("32-bit")
+            || products.contains("x86"))
+            && !title_low.contains("x64")
+            && !title_low.contains("amd64")
+            && !title_low.contains("64-bit")
+            && !products.contains("x64")
+            && !products.contains("amd64");
         if title_low.contains("arm64")
             || products.contains("arm64")
+            || is_x86_only
             || (products.contains("windows 7") && !products.contains("windows 10") && !products.contains("windows 11"))
             || (products.contains("windows 8") && !products.contains("windows 10") && !products.contains("windows 11"))
         {
