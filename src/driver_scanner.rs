@@ -50,10 +50,11 @@ pub fn scan_local_drivers(config: &AppConfig) -> Result<Vec<DriverInfo>, String>
 fn scan_local_drivers_native(config: &AppConfig) -> Option<Vec<DriverInfo>> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
-        SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW,
-        SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW, DIGCF_ALLCLASSES,
-        DIGCF_PRESENT, HDEVINFO, SPDRP_CLASS, SPDRP_COMPATIBLEIDS, SPDRP_DEVICEDESC, SPDRP_DRIVER,
-        SPDRP_FRIENDLYNAME, SPDRP_HARDWAREID, SPDRP_MFG, SP_DEVINFO_DATA,
+        CM_Get_DevNode_Status, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo,
+        SetupDiGetClassDevsW, SetupDiGetDeviceInstanceIdW, SetupDiGetDeviceRegistryPropertyW,
+        DIGCF_ALLCLASSES, DIGCF_PRESENT, HDEVINFO, SPDRP_CLASS, SPDRP_COMPATIBLEIDS,
+        SPDRP_DEVICEDESC, SPDRP_DRIVER, SPDRP_FRIENDLYNAME, SPDRP_HARDWAREID, SPDRP_MFG,
+        SP_DEVINFO_DATA,
     };
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_INSUFFICIENT_BUFFER};
     use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ};
@@ -151,6 +152,7 @@ fn scan_local_drivers_native(config: &AppConfig) -> Option<Vec<DriverInfo>> {
         return None;
     }
     let set = DeviceSet(raw_set);
+    let unsigned_ids = fetch_unsigned_device_ids();
 
     let mut seen = HashSet::new();
     let mut drivers = Vec::new();
@@ -240,6 +242,15 @@ fn scan_local_drivers_native(config: &AppConfig) -> Option<Vec<DriverInfo>> {
             DriverStatus::UpToDate
         };
 
+        let mut dev_status = 0u32;
+        let mut problem_code = 0u32;
+        let cm_ret =
+            unsafe { CM_Get_DevNode_Status(&mut dev_status, &mut problem_code, info.DevInst, 0) };
+        if cm_ret != 0 {
+            problem_code = 0;
+        }
+        let is_signed = !unsigned_ids.contains(&device_id.to_ascii_uppercase());
+
         drivers.push(DriverInfo {
             device_name: name,
             device_class,
@@ -250,14 +261,29 @@ fn scan_local_drivers_native(config: &AppConfig) -> Option<Vec<DriverInfo>> {
             inf_name,
             device_id,
             hardware_ids,
-            is_signed: true,
-            problem_code: 0,
+            is_signed,
+            problem_code,
             status,
             update: None,
         });
     }
 
     Some(drivers)
+}
+
+#[cfg(windows)]
+fn fetch_unsigned_device_ids() -> HashSet<String> {
+    let mut set = HashSet::new();
+    let ps = r#"Get-CimInstance Win32_PnPSignedDriver -Filter "IsSigned = FALSE" -ErrorAction SilentlyContinue | Select-Object -ExpandProperty DeviceID"#;
+    if let Ok((_, stdout, _)) = run_powershell(ps) {
+        for line in stdout.lines() {
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                set.insert(trimmed.to_ascii_uppercase());
+            }
+        }
+    }
+    set
 }
 
 #[derive(Debug, Deserialize)]

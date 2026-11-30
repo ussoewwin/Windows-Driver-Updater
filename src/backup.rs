@@ -178,28 +178,35 @@ pub fn uninstall_device_driver(
     }
 }
 
-/// Roll back a device driver using Windows Device Manager rollback (or latest matching backup).
+/// Roll back a device driver using Windows native newdev.dll (DiRollbackDriver),
+/// falling back to a matching single-device or full driver backup if Windows has no prior driver stored.
 pub fn rollback_device_driver(
     device_id: &str,
     device_name: &str,
     backup_root: &Path,
 ) -> Result<String, String> {
-    // 1. Try Windows native SetupAPI / DiRollbackDriver via PowerShell/PInvoke
-    let safe_id = device_id.replace('\'', "''");
-    let ps = format!(
-        r#"
-$dev = Get-PnpDevice -InstanceId '{safe_id}' -ErrorAction SilentlyContinue
-if ($dev) {{
-    pnputil /restart-device "{safe_id}" | Out-Null
-}}
-"#
-    );
-    // Check if we have a single backup for this device first
+    // 1. Try Windows native DiRollbackDriver (same engine as Device Manager "Roll Back Driver")
+    #[cfg(windows)]
+    {
+        if let Ok(need_reboot) = rollback_driver_native(device_id) {
+            return if need_reboot {
+                Ok(format!(
+                    "{device_name} のドライバーを前のバージョンに戻しました（反映にはPCの再起動が必要です）"
+                ))
+            } else {
+                Ok(format!(
+                    "{device_name} のドライバーを前のバージョンに戻しました"
+                ))
+            };
+        }
+    }
+
+    // 2. Fallback: look for a matching single-device backup OR a full backup (never another device's single backup)
     let backups = list_driver_backups(backup_root);
     if let Some(b) = backups
         .iter()
         .find(|b| b.note.contains(device_name))
-        .or_else(|| backups.first())
+        .or_else(|| backups.iter().find(|b| b.id.starts_with("backup_")))
     {
         return restore_driver_backup(&b.path).map(|_| {
             format!(
@@ -209,10 +216,76 @@ if ($dev) {{
         });
     }
 
-    let _ = run_powershell(&ps);
     Err(format!(
-        "{device_name} の復元用バックアップが見つかりません。先に「バックアップ」を実行してください。"
+        "{device_name} にはロールバック可能な旧バージョンも、復元用バックアップも見つかりませんでした。"
     ))
+}
+
+#[cfg(windows)]
+fn rollback_driver_native(device_id: &str) -> Result<bool, String> {
+    use std::ptr::{null, null_mut};
+    use windows::core::{s, w};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::Devices::DeviceAndDriverInstallation::{
+        SetupDiCreateDeviceInfoList, SetupDiDestroyDeviceInfoList, SetupDiOpenDeviceInfoW,
+        HDEVINFO, SP_DEVINFO_DATA,
+    };
+
+    const ROLLBACKFLAG_NO_UI: u32 = 0x0000_0001;
+
+    type DiRollbackDriverFn = unsafe extern "system" fn(
+        HDEVINFO,
+        *mut SP_DEVINFO_DATA,
+        *mut std::ffi::c_void,
+        u32,
+        *mut i32,
+    ) -> i32;
+
+    let module = unsafe { LoadLibraryW(w!("newdev.dll")) }.map_err(|e| e.to_string())?;
+    let proc = unsafe { GetProcAddress(module, s!("DiRollbackDriver")) }
+        .ok_or_else(|| "DiRollbackDriver not found".to_string())?;
+    let func: DiRollbackDriverFn = unsafe { std::mem::transmute(proc) };
+
+    let hdevinfo = unsafe { SetupDiCreateDeviceInfoList(null(), null_mut()) };
+    if hdevinfo == 0 || hdevinfo == -1 {
+        return Err("SetupDiCreateDeviceInfoList failed".to_string());
+    }
+
+    let mut wide_id: Vec<u16> = device_id.encode_utf16().collect();
+    wide_id.push(0);
+
+    let mut dev_info: SP_DEVINFO_DATA = unsafe { std::mem::zeroed() };
+    dev_info.cbSize = std::mem::size_of::<SP_DEVINFO_DATA>() as u32;
+
+    let opened = unsafe {
+        SetupDiOpenDeviceInfoW(hdevinfo, wide_id.as_ptr(), null_mut(), 0, &mut dev_info)
+    };
+    if opened == 0 {
+        unsafe {
+            SetupDiDestroyDeviceInfoList(hdevinfo);
+        }
+        return Err("SetupDiOpenDeviceInfoW failed".to_string());
+    }
+
+    let mut need_reboot: i32 = 0;
+    let ok = unsafe {
+        func(
+            hdevinfo,
+            &mut dev_info,
+            null_mut(),
+            ROLLBACKFLAG_NO_UI,
+            &mut need_reboot,
+        )
+    };
+    unsafe {
+        SetupDiDestroyDeviceInfoList(hdevinfo);
+    }
+
+    if ok != 0 {
+        Ok(need_reboot != 0)
+    } else {
+        Err("DiRollbackDriver returned FALSE".to_string())
+    }
 }
 
 /// Export the full scanned driver list to TXT, CSV, or JSON.

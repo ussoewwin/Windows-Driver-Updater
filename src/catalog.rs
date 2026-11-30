@@ -268,6 +268,7 @@ fn fetch_catalog_html_with_retry(
 fn fetch_catalog_entries_for_hwid(
     client: &Client,
     hwid: &str,
+    whql_only: bool,
     cancel: &Arc<AtomicBool>,
 ) -> Vec<DriverUpdateCandidate> {
     let encoded = url_encode(hwid);
@@ -325,6 +326,14 @@ fn fetch_catalog_entries_for_hwid(
             continue;
         }
 
+        let is_non_whql = title_low.contains("beta")
+            || title_low.contains("preview")
+            || title_low.contains("insider")
+            || title_low.contains("unsigned");
+        if whql_only && is_non_whql {
+            continue;
+        }
+
         let date_raw = cells[4].text().collect::<String>().trim().to_string();
         let date_norm = normalize_driver_date(&date_raw);
         let version_col = cells[5].text().collect::<String>().trim().to_string();
@@ -364,7 +373,7 @@ fn fetch_catalog_entries_for_hwid(
             update_id,
             source: UpdateSource::MicrosoftCatalog,
             download_urls: Vec::new(),
-            whql_signed: true,
+            whql_signed: !is_non_whql,
         });
     }
 
@@ -495,7 +504,9 @@ pub fn check_updates_for_drivers<F>(
             if drv.status == DriverStatus::Ignored || cancel.load(AtomicOrdering::Relaxed) {
                 continue;
             }
-            if let Some(cand) = crate::vendor_catalog::query_vendor_official_update(&client, drv) {
+            if let Some(cand) =
+                crate::vendor_catalog::query_vendor_official_update(&client, drv, config.whql_only)
+            {
                 drv.update = Some(cand);
                 drv.status = DriverStatus::Outdated;
             }
@@ -549,6 +560,7 @@ pub fn check_updates_for_drivers<F>(
                 let cur = current_q.clone();
                 let cli = client.clone();
                 let canc = cancel.clone();
+                let whql_only = config.whql_only;
 
                 handles.push(std::thread::spawn(move || {
                     while !canc.load(AtomicOrdering::Relaxed) {
@@ -562,7 +574,8 @@ pub fn check_updates_for_drivers<F>(
                         {
                             *cur.lock().unwrap() = hwid.clone();
                         }
-                        let entries = fetch_catalog_entries_for_hwid(&cli, &hwid, &canc);
+                        let entries =
+                            fetch_catalog_entries_for_hwid(&cli, &hwid, whql_only, &canc);
                         c_map.lock().unwrap().insert(hwid, entries);
                         comp.fetch_add(1, AtomicOrdering::Relaxed);
                         // Gentle pacing between queries to prevent rate-limiting

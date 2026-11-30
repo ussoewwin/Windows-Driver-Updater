@@ -2219,9 +2219,23 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                             .set_file_name("hardware_profile.json")
                             .save_file()
                         {
-                            match tools::export_offline_profile(&app.drivers, &path) {
-                                Ok(m) => app.toast_message = Some((m, false)),
-                                Err(e) => app.toast_message = Some((e, true)),
+                            let drivers_to_export = if app.drivers.is_empty() {
+                                crate::driver_scanner::scan_local_drivers(&app.config)
+                                    .unwrap_or_default()
+                            } else {
+                                app.drivers.clone()
+                            };
+                            if drivers_to_export.is_empty() {
+                                app.toast_message = Some((
+                                    "ドライバー情報を取得できなかったためエクスポートを中止しました"
+                                        .to_string(),
+                                    true,
+                                ));
+                            } else {
+                                match tools::export_offline_profile(&drivers_to_export, &path) {
+                                    Ok(m) => app.toast_message = Some((m, false)),
+                                    Err(e) => app.toast_message = Some((e, true)),
+                                }
                             }
                         }
                     }
@@ -2245,29 +2259,34 @@ fn render_tool_offline_updater(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                                 app.is_busy = true;
                                 thread::spawn(move || match tools::import_offline_profile(&src) {
                                     Ok(mut prof) => {
+                                        // Use Catalog & Vendor Official APIs for the imported offline hardware profile
+                                        // (local Windows Update COM only checks the online host's own hardware)
+                                        let mut offline_cfg = cfg.clone();
+                                        offline_cfg.use_windows_update = false;
                                         crate::catalog::check_updates_for_drivers(
                                             &mut prof.drivers,
-                                            &cfg,
+                                            &offline_cfg,
                                             &cancel,
                                             |_, _| {},
                                         );
                                         let mut ok_cnt = 0;
+                                        let mut fail_cnt = 0;
                                         for d in &prof.drivers {
-                                            if d.update.is_some()
-                                                && installer::download_driver_package_only(
+                                            if d.update.is_some() {
+                                                match installer::download_driver_package_only(
                                                     d, &dest, &cancel,
-                                                )
-                                                .is_ok()
-                                            {
-                                                ok_cnt += 1;
+                                                ) {
+                                                    Ok(_) => ok_cnt += 1,
+                                                    Err(_) => fail_cnt += 1,
+                                                }
                                             }
                                         }
                                         let _ = tx.send(WorkerEvent::Toast {
                                             message: format!(
-                                                "Downloaded {ok_cnt} package(s) to {}",
+                                                "Downloaded {ok_cnt} package(s) (Failed: {fail_cnt}) to {}",
                                                 dest.display()
                                             ),
-                                            is_error: false,
+                                            is_error: ok_cnt == 0 && fail_cnt > 0,
                                         });
                                     }
                                     Err(e) => {

@@ -305,6 +305,7 @@ if ($instRes.ResultCode -ne 2 -and $instRes.ResultCode -ne 3) {{
 }
 
 /// Download a driver package for offline use (without installing).
+/// Supports Microsoft Update Catalog (.cab/.exe/.msi) and Vendor Official direct URLs.
 pub fn download_driver_package_only(
     driver: &DriverInfo,
     dest_root: &Path,
@@ -314,8 +315,27 @@ pub fn download_driver_package_only(
         .update
         .as_ref()
         .ok_or_else(|| "更新候補がありません".to_string())?;
-    let urls = resolve_catalog_download_urls(&cand.update_id)?;
-    let url = urls.first().ok_or_else(|| "URLなし".to_string())?;
+
+    let url = match &cand.source {
+        UpdateSource::VendorOfficial(_) => cand
+            .download_urls
+            .first()
+            .cloned()
+            .ok_or_else(|| "ベンダー公式ダウンロードURLがありません".to_string())?,
+        UpdateSource::MicrosoftCatalog => {
+            let urls = if cand.download_urls.is_empty() {
+                resolve_catalog_download_urls(&cand.update_id)?
+            } else {
+                cand.download_urls.clone()
+            };
+            urls.first()
+                .cloned()
+                .ok_or_else(|| "URLなし".to_string())?
+        }
+        UpdateSource::WindowsUpdate => {
+            return Err("Windows Update COM 経由の更新はオフライン用個別ダウンロード対象外です".to_string());
+        }
+    };
 
     let safe_name: String = driver
         .device_name
@@ -326,11 +346,23 @@ pub fn download_driver_package_only(
     let dir = dest_root.join(&safe_name);
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
 
-    let cab_path = dir.join("driver.cab");
-    download_file_with_progress(url, &cab_path, cancel, |_| {})?;
-    let ext_dir = dir.join("inf");
-    fs::create_dir_all(&ext_dir).map_err(|e| e.to_string())?;
-    extract_cab(&cab_path, &ext_dir)?;
-    let _ = fs::remove_file(&cab_path);
-    Ok(ext_dir)
+    let filename = url
+        .rsplit('/')
+        .next()
+        .unwrap_or("driver.cab")
+        .split('?')
+        .next()
+        .unwrap_or("driver.cab");
+    let file_path = dir.join(filename);
+    download_file_with_progress(&url, &file_path, cancel, |_| {})?;
+
+    if filename.to_ascii_lowercase().ends_with(".cab") {
+        let ext_dir = dir.join("inf");
+        fs::create_dir_all(&ext_dir).map_err(|e| e.to_string())?;
+        extract_cab(&file_path, &ext_dir)?;
+        let _ = fs::remove_file(&file_path);
+        Ok(ext_dir)
+    } else {
+        Ok(file_path)
+    }
 }

@@ -88,6 +88,7 @@ fn strip_rev_suffix(hwid: &str) -> String {
 pub fn query_vendor_official_update(
     client: &Client,
     drv: &DriverInfo,
+    whql_only: bool,
 ) -> Option<DriverUpdateCandidate> {
     let is_nvidia_gpu = drv.device_class.eq_ignore_ascii_case("Display")
         && (drv.provider.to_ascii_uppercase().contains("NVIDIA")
@@ -97,7 +98,7 @@ pub fn query_vendor_official_update(
                 .any(|h| h.to_ascii_uppercase().contains("VEN_10DE")));
 
     if is_nvidia_gpu {
-        return query_nvidia_official_driver(client, drv);
+        return query_nvidia_official_driver(client, drv, whql_only);
     }
 
     None
@@ -129,14 +130,18 @@ struct NvidiaDownloadInfo {
     name: Option<String>,
 }
 
-/// Query NVIDIA's official driver service for latest WHQL Game Ready driver (Windows 10/11 64-bit).
+/// Query NVIDIA's official driver service for latest Game Ready driver (Windows 10/11 64-bit).
 fn query_nvidia_official_driver(
     client: &Client,
     drv: &DriverInfo,
+    whql_only: bool,
 ) -> Option<DriverUpdateCandidate> {
-    // psid=127 (GeForce RTX 40/50/30/20 desktop unified DCH WHQL), osID=135 (Win11 x64), languageCode=1041 (ja-JP), dch=1, upCRD=0 (Game Ready)
-    let url = "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=127&pfid=996&osID=135&languageCode=1041&beta=0&isWHQL=1&dltype=-1&dch=1&upCRD=0&qnf=0&sort1=0&numberOfResults=1";
-    let resp = client.get(url).send().ok()?;
+    // psid=127 (GeForce RTX 40/50/30/20 desktop unified DCH), osID=135 (Win11 x64), languageCode=1041 (ja-JP), dch=1, upCRD=0 (Game Ready)
+    let (beta_flag, whql_flag) = if whql_only { (0, 1) } else { (1, 0) };
+    let url = format!(
+        "https://gfwsl.geforce.com/services_toolkit/services/com/nvidia/services/AjaxDriverService.php?func=DriverManualLookup&psid=127&pfid=996&osID=135&languageCode=1041&beta={beta_flag}&isWHQL={whql_flag}&dltype=-1&dch=1&upCRD=0&qnf=0&sort1=0&numberOfResults=1"
+    );
+    let resp = client.get(&url).send().ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -172,7 +177,7 @@ fn query_nvidia_official_driver(
         update_id: format!("nvidia-whql-{}", drv.device_id),
         source: UpdateSource::VendorOfficial("NVIDIA".to_string()),
         download_urls: vec![dl_url],
-        whql_signed: true,
+        whql_signed: whql_only,
     })
 }
 
