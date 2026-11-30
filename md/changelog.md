@@ -20,6 +20,7 @@ Bug fixes and accuracy improvements across hardware scanning, driver rollback, o
 - **Settings UI Readability**: Improved checkbox label contrast (`TEXT_PRIMARY`) in the Settings view.
 - **x86-Only Catalog Package Exclusion**: Filtered out 32-bit/x86-only packages lacking `x64` / `amd64` / `64-bit` identifiers from Microsoft Update Catalog results.
 - **NVIDIA Product Family Lookup**: Dynamically select GeForce Game Ready, RTX / Quadro Workstation, or Data Center / Tesla endpoints based on the detected GPU instead of a fixed ID.
+- **Single-Click Scan Responsiveness**: Prevented the silent startup ghost-device scan (`GhostDevicesLoaded`) from clearing active scan state and scheduled an immediate UI repaint on busy transitions so clicking **Scan** starts reliably on the first click.
 
 ---
 
