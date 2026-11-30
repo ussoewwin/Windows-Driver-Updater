@@ -21,6 +21,105 @@
 
 **Windows Driver Updater** is a lightweight, standalone native Windows utility written in Rust that detects installed hardware drivers, checks multiple official update sources, installs WHQL-signed driver packages safely, and provides built-in system diagnostics and repair tools — with **zero ads, zero telemetry, zero bundled software, and zero nag screens**.
 
+---
+
+## Usage Guide
+
+### 1. Launch & Home Dashboard
+
+Run `DriverUpdater.exe` (Administrator privileges are requested automatically via the embedded UAC manifest so driver installation, backup/restore, and repair tools work immediately).
+
+<p align="center">
+  <img src="png/01.png" alt="Home Dashboard" width="840" />
+</p>
+
+- **Top KPI Cards**: Shows detected driver count, available updates, verified Game DLL/Runtime status, and unplugged (ghost) PnP devices at a glance.
+- **Left Sidebar**: Switch between **Scan / Update**, **Tools**, and **Settings**, view a live hardware snapshot (CPU / GPU / RAM), and confirm Administrator status.
+- **View Update History** (top-right title bar): Open the chronological **Driver Update History** timeline modal from any screen to inspect past driver/runtime installations, rollbacks, and uninstallations (`%LOCALAPPDATA%\DriverUpdater\update_history.json`).
+- Click the central emblem or **Scan** button to start scanning.
+
+---
+
+### 2. Multi-Source Driver Scan
+
+<p align="center">
+  <img src="png/02.png" alt="Scanning Progress" width="840" />
+</p>
+
+- Enumerates local PnP devices via Windows `SetupAPI` and checks updates across **Windows Update COM**, **Vendor Official APIs**, and **Microsoft Update Catalog** (2-stage HWID lookup with retry backoff).
+- Real-time percentage and active query status are displayed on screen. Click **Stop** at any time to cancel a running scan.
+
+---
+
+### 3. Scan Results & Game Runtimes
+
+<p align="center">
+  <img src="png/03.png" alt="Scan Results and Game Runtimes" width="840" />
+</p>
+
+- Displays the total number of detected device drivers and game components, along with a direct **View Update History** link and **Rescan** button.
+- Outdated drivers appear at the top with **Update Now** (batch update) or individual **Update** buttons.
+- Under **Game Support**, missing or outdated runtimes (Visual C++ 2013/2015–2022, DirectX, .NET 8/9 Desktop Runtime, JDK, Vulkan, OpenAL, PhysX) can be installed or updated in one click via official Microsoft `winget` packages.
+- Use the search icon (`🔍`) to filter drivers and runtimes by device name, provider, class, or INF filename.
+
+---
+
+### 4. Installed Drivers & Per-Device Actions (`•••`)
+
+<p align="center">
+  <img src="png/04.png" alt="Installed Drivers and Context Menu" width="840" />
+</p>
+
+Clicking the **`•••`** button on any driver row opens the per-device action menu:
+
+| Action | Description |
+|---|---|
+| **Details** | Displays full driver metadata (Class, Provider, Version, Date, INF name, Digital Signature, Device ID, and Hardware IDs). |
+| **Quick Repair** | Context-aware repair action matched to the device type (**Fix Network**, **Fix Audio**, **Fix Display**, or **Restart Device**). |
+| **Roll Back** | Reverts the device driver to the previously installed version. |
+| **Uninstall** | Removes the selected device driver package. |
+| **Backup** | Exports a single-driver INF backup to your local backup directory. |
+| **Ignore / Unignore Device** | Excludes the device from future update prompts (persisted in `config.json`). |
+| **Export List** | Saves the full detected driver inventory as **TXT**, **CSV**, or **JSON**. |
+
+---
+
+### 5. Diagnostics, Repair & Maintenance Tools
+
+<p align="center">
+  <img src="png/05.png" alt="Diagnostics and Maintenance Tools" width="840" />
+</p>
+
+Open the **Tools** tab in the left sidebar to access 10 built-in utilities:
+
+- **System Diagnostics & Repair**:
+  - **Audio Service Repair**: Restarts and reconfigures `Audiosrv` / `AudioEndpointBuilder` and re-enables disabled audio endpoints.
+  - **PnP Device Error Diagnostics**: Lists devices with non-zero `ConfigManagerErrorCode` and offers per-device re-enable/repair or full PnP rescan.
+  - **Unplugged Device Cleanup**: Detects non-present stale PnP device records with one-click cleanup, a 6-option context menu per device, and a dedicated **Ignore as Unplugged Device** exclusion list.
+  - **Network Stack Repair**: Flushes DNS, resets Winsock & TCP/IP, and re-enables disabled physical network adapters.
+  - **Display Configuration Check**: Inspects display adapters, resolutions, and refresh rates and rescans display PnP nodes.
+  - **Game Runtime DLL Check**: Verifies actual DLL presence in `System32` / `SysWOW64` and repairs missing packages.
+- **Maintenance & Advanced Utilities**:
+  - **Driver Backup & Restore**: Exports all third-party drivers (`pnputil /export-driver *`), restores saved backups, and creates/lists Windows System Restore Points (`srclient.dll`).
+  - **Core Isolation (HVCI) Compatibility Check**: Detects unsigned or legacy drivers that block Memory Integrity and safely removes them after backup.
+  - **Offline Update Package**: 3-step workflow (export `hardware_profile.json` offline → download WHQL packages online → batch install offline).
+  - **Hardware Overview**: Displays OS, CPU, RAM, GPU, Motherboard, BIOS, Storage, and Physical Network Adapters.
+
+---
+
+### 6. Settings
+
+<p align="center">
+  <img src="png/06.png" alt="Settings" width="840" />
+</p>
+
+- **Language**: Switch instantaneously between Japanese, English, Simplified Chinese, Traditional Chinese, French, and Spanish.
+- **Scan & Update Sources**: Enable or disable Windows Update Agent, Microsoft Update Catalog, Vendor Official APIs, and the **WHQL digitally signed drivers only** filter.
+- **Safety & Backup**: Configure automatic System Restore Point creation (**disabled by default**), automatic driver backup before batch updates, and optional auto-reboot after updates complete.
+- **Ignored Devices**: View the count of ignored devices and clear the ignore list in one click.
+
+---
+
 ## Key Features
 
 ### 1. Native Hardware Discovery & Multi-Source Update Engine
@@ -104,7 +203,7 @@ The standalone executable is generated at:
 target\release\DriverUpdater.exe
 ```
 
-> **Note**: Scanning works without elevation. Driver installation, backup/restore, ghost device cleanup, and system repair actions require Administrator privileges (use the **"Restart as Admin"** button in the bottom-left sidebar or run the executable as Administrator).
+> **Note**: `DriverUpdater.exe` embeds a `requireAdministrator` UAC manifest so all driver installation, backup/restore, unplugged device cleanup, and system repair actions work out of the box.
 
 ---
 
