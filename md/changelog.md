@@ -4,7 +4,7 @@ All notable changes to **Windows Driver Updater** will be documented in this fil
 
 ---
 
-## [v1.0.1](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.1) (2026-12-01)
+## v1.0.1 (2026-12-01)
 
 Bug fixes and accuracy improvements across hardware scanning, driver rollback, offline packaging, runtime detection, and vendor API lookup.
 
@@ -24,7 +24,7 @@ Bug fixes and accuracy improvements across hardware scanning, driver rollback, o
 
 ---
 
-## [v1.0.0](https://github.com/ussoewwin/Windows-Driver-Updater/releases/tag/v1.0.0) (2026-11-30)
+## v1.0.0 (2026-11-30)
 
 Initial public release of **Windows Driver Updater** — a fast, ad-free, open-source Windows device driver & runtime updater built in Rust.
 
