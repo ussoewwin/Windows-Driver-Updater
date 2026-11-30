@@ -15,6 +15,11 @@
   <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="MIT License" />
 </p>
 
+<p align="center">
+  <a href="md/changelog.md"><strong>📋 Changelog</strong></a> &nbsp;•&nbsp;
+  <a href="https://github.com/ussoewwin/Windows-Driver-Updater/releases"><strong>🚀 Releases</strong></a>
+</p>
+
 ---
 
 ## Overview
@@ -204,6 +209,12 @@ target\release\DriverUpdater.exe
 ```
 
 > **Note**: `DriverUpdater.exe` embeds a `requireAdministrator` UAC manifest so all driver installation, backup/restore, unplugged device cleanup, and system repair actions work out of the box.
+
+---
+
+## Changelog
+
+See [md/changelog.md](md/changelog.md) for the full release history and version details.
 
 ---
 
