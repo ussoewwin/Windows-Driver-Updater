@@ -75,7 +75,10 @@ pub enum WorkerEvent {
         backups: Vec<BackupEntry>,
         restore_points: Vec<RestorePointEntry>,
     },
-    GhostDevicesLoaded(Vec<GhostDevice>),
+    GhostDevicesLoaded {
+        devices: Vec<GhostDevice>,
+        clear_busy: bool,
+    },
     ErrorDevicesLoaded(Vec<ErrorDevice>),
     DisplayModesLoaded(Vec<DisplayModeInfo>),
     MissingDllsLoaded(Vec<MissingDllItem>),
@@ -220,10 +223,17 @@ impl DriverUpdaterApp {
     }
 
     pub fn refresh_ghost_devices_silent(&self) {
+        self.refresh_ghost_devices(false);
+    }
+
+    pub fn refresh_ghost_devices(&self, clear_busy: bool) {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let list = tools::scan_ghost_devices().unwrap_or_default();
-            let _ = tx.send(WorkerEvent::GhostDevicesLoaded(list));
+            let _ = tx.send(WorkerEvent::GhostDevicesLoaded {
+                devices: list,
+                clear_busy,
+            });
         });
     }
 
@@ -674,9 +684,14 @@ impl DriverUpdaterApp {
                     self.backups = backups;
                     self.restore_points = restore_points;
                 }
-                WorkerEvent::GhostDevicesLoaded(list) => {
-                    self.is_busy = false;
-                    self.ghost_devices = list;
+                WorkerEvent::GhostDevicesLoaded {
+                    devices,
+                    clear_busy,
+                } => {
+                    if clear_busy && !self.busy_title.starts_with("スキャン") {
+                        self.is_busy = false;
+                    }
+                    self.ghost_devices = devices;
                 }
                 WorkerEvent::ErrorDevicesLoaded(list) => {
                     self.is_busy = false;
@@ -757,6 +772,9 @@ impl eframe::App for DriverUpdaterApp {
         }
         if self.show_history_modal {
             views::render_update_history_modal(self, ctx);
+        }
+        if self.is_busy {
+            ctx.request_repaint();
         }
     }
 }

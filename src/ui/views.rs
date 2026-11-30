@@ -1758,7 +1758,10 @@ fn render_tool_clean_ghost_devices(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                             thread::spawn(move || {
                                 let (ok_c, fail_c) = tools::remove_all_ghost_devices(&list);
                                 let remain = tools::scan_ghost_devices().unwrap_or_default();
-                                let _ = tx.send(WorkerEvent::GhostDevicesLoaded(remain));
+                                let _ = tx.send(WorkerEvent::GhostDevicesLoaded {
+                                    devices: remain,
+                                    clear_busy: true,
+                                });
                                 let _ = tx.send(WorkerEvent::Toast {
                                     message: format!(
                                         "Removed: {ok_c} / Failed: {fail_c}"
@@ -1769,7 +1772,7 @@ fn render_tool_clean_ghost_devices(app: &mut DriverUpdaterApp, ui: &mut Ui) {
                         }
                         if ui.button(t(lang, "BtnRescan")).clicked() {
                             app.is_busy = true;
-                            app.refresh_ghost_devices_silent();
+                            app.refresh_ghost_devices(true);
                         }
                     });
                 });
